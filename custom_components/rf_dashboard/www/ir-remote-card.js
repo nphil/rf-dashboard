@@ -548,6 +548,9 @@ ha-icon { display: inline-flex; flex: none; }
     border-color 150ms ease,
     box-shadow 150ms ease;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 .ir-key ha-icon {
@@ -752,6 +755,12 @@ class IrRemoteCard extends HTMLElement {
     this._txQueue = [];
     this._txBusy = false;
     this._fireResetTimer = null;
+    this._holdTimer = null;
+    this._holdActive = false;
+    this._holdStop = null;
+    this._suppressClickBtnId = null;
+    this._suppressClickUntil = 0;
+    this._onWindowBlur = () => this._cancelHold();
     this._onDocClick = (ev) => {
       if (this._menuOpen && !ev.composedPath().includes(this.shadowRoot)) {
         this._menuOpen = false;
@@ -914,6 +923,7 @@ class IrRemoteCard extends HTMLElement {
 
   connectedCallback() {
     document.addEventListener('click', this._onDocClick);
+    window.addEventListener('blur', this._onWindowBlur);
     if (!ART) loadArt().then(() => this._render()).catch(() => {});
     if (this._standalone && this._hass && !this._loadedOnce) {
       this._loadStandalone();
@@ -922,7 +932,9 @@ class IrRemoteCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._cancelHold();
     document.removeEventListener('click', this._onDocClick);
+    window.removeEventListener('blur', this._onWindowBlur);
     if (this._unsub) {
       try { this._unsub(); } catch { /* ignore */ }
       this._unsub = null;
@@ -981,14 +993,116 @@ class IrRemoteCard extends HTMLElement {
     await this._transmit(btn);
   }
 
+  _isRepeatableButton(btn) {
+    if (!btn || !btn.signal) return false;
+    const hay = `${btn.id || ''} ${btn.label || ''}`.toLowerCase();
+    // Never auto-repeat toggle, mode, or discrete power buttons on hold
+    if (/\b(power|pwr|mute|mode|cool_mode|oscillat|rotate|timer|display|direct|spread|focus|diffused|auto|sleep|night|input|source|home|menu|back|ok|select|stop|play|pause|dock|clean)\b/.test(hay)) {
+      return false;
+    }
+    return /[+\-−]|(\b(up|down|plus|minus|increase|decrease|brighter|dimmer|warmer|cooler|faster|slower|left|right|vol|ch)\b)|_(up|down|plus|minus)\b/.test(hay);
+  }
+
+  _cancelHold() {
+    if (this._holdTimer) {
+      clearTimeout(this._holdTimer);
+      this._holdTimer = null;
+    }
+    if (this._holdStop) {
+      const stop = this._holdStop;
+      this._holdStop = null;
+      stop();
+    }
+    this._holdActive = false;
+  }
+
+  async _sendOne(btn) {
+    if (!this._hass || !this._remote) return false;
+    const bridgeId = this._remote.bridge_id || this._bridge?.bridge_id || null;
+
+    this._sendingButtonId = btn.id;
+    this._sentButtonId = null;
+    this._firing = false;
+    this._statusText = this._holdActive ? `Holding ${btn.label}…` : `Sending ${btn.label}…`;
+    this._statusTone = '';
+    this._patchLiveState();
+
+    try {
+      const payload = this._mode === 'preview'
+        ? {
+            type: 'rf_dashboard/ir/send',
+            bridge_id: bridgeId,
+            signal: btn.signal,
+            repeats: btn.repeats || 1,
+          }
+        : {
+            type: 'rf_dashboard/ir/send',
+            remote_id: this._remote.id,
+            button_id: btn.id,
+            bridge_id: bridgeId,
+          };
+      await this._hass.callWS(payload);
+      this._sendingButtonId = null;
+      this._sentButtonId = btn.id;
+      this._firing = true;
+      this._statusText = this._holdActive ? `Repeating ${btn.label}…` : `Sent ${btn.label}, just now`;
+      this._statusTone = 'ok';
+      this._patchLiveState();
+
+      clearTimeout(this._fireResetTimer);
+      const firedBtnId = btn.id;
+      this._fireResetTimer = setTimeout(() => {
+        if (this._sentButtonId === firedBtnId) {
+          this._sentButtonId = null;
+          this._firing = false;
+          this._patchLiveState();
+        }
+      }, 480);
+      return true;
+    } catch (err) {
+      this._sendingButtonId = null;
+      this._firing = false;
+      this._statusText = err?.message || `Failed to send ${btn.label}`;
+      this._statusTone = 'error';
+      this._patchLiveState();
+      return false;
+    }
+  }
+
+  async _startHoldRepeat(btn) {
+    // Runs 1 command at a time while held (no pre-buffering!), so releasing
+    // stops immediately on the exact step without overshooting.
+    let active = true;
+    this._holdActive = true;
+    this._suppressClickBtnId = btn.id;
+    this._suppressClickUntil = Date.now() + 60_000;
+    this._txQueue.length = 0;
+    this._holdStop = () => {
+      active = false;
+      this._suppressClickUntil = Date.now() + 350;
+    };
+
+    let steps = 0;
+    const maxSteps = 15;
+    while (active && steps < maxSteps) {
+      const ok = await this._sendOne(btn);
+      steps += 1;
+      if (!ok || !active) break;
+    }
+
+    this._holdActive = false;
+    this._holdStop = null;
+    if (steps > 0 && this._statusTone === 'ok') {
+      this._statusText = `Sent ${btn.label} ×${steps}, just now`;
+      this._patchLiveState();
+    }
+  }
+
   async _transmit(btn) {
     if (!this._hass || !this._remote) return;
-    // Cap queued rapid taps at 4 so fast consecutive presses (+ + +) are never
-    // dropped while preventing runaway backlog if the bridge is slow.
     if (this._txQueue.length >= 4) return;
     this._txQueue.push(btn);
 
-    // Immediate subtle highlight on tap so the UI feels instant even when queued.
     if (!this._txBusy) {
       await this._drainTxQueue();
     } else {
@@ -1002,59 +1116,12 @@ class IrRemoteCard extends HTMLElement {
     if (this._txBusy) return;
     this._txBusy = true;
     try {
-      while (this._txQueue.length > 0) {
+      while (this._txQueue.length > 0 && !this._holdActive) {
         const btn = this._txQueue.shift();
-        if (!this._hass || !this._remote) break;
-        const bridgeId = this._remote.bridge_id || this._bridge?.bridge_id || null;
-
-        // Show active sending state immediately on tap; fire IR wave pulse
-        // right when the Zigbee bridge confirms transmission so UI stays synced.
-        this._sendingButtonId = btn.id;
-        this._sentButtonId = null;
-        this._firing = false;
-        this._statusText = `Sending ${btn.label}…`;
-        this._statusTone = '';
-        this._patchLiveState();
-
-        try {
-          const payload = this._mode === 'preview'
-            ? {
-                type: 'rf_dashboard/ir/send',
-                bridge_id: bridgeId,
-                signal: btn.signal,
-                repeats: btn.repeats || 1,
-              }
-            : {
-                type: 'rf_dashboard/ir/send',
-                remote_id: this._remote.id,
-                button_id: btn.id,
-                bridge_id: bridgeId,
-              };
-          await this._hass.callWS(payload);
-          this._sendingButtonId = null;
-          this._sentButtonId = btn.id;
-          this._firing = true;
-          this._statusText = `Sent ${btn.label}, just now`;
-          this._statusTone = 'ok';
-          this._patchLiveState();
-
-          clearTimeout(this._fireResetTimer);
-          const firedBtnId = btn.id;
-          this._fireResetTimer = setTimeout(() => {
-            if (this._sentButtonId === firedBtnId) {
-              this._sentButtonId = null;
-              this._firing = false;
-              this._patchLiveState();
-            }
-          }, 520);
-        } catch (err) {
-          this._sendingButtonId = null;
-          this._firing = false;
-          this._statusText = err?.message || `Failed to send ${btn.label}`;
-          this._statusTone = 'error';
-          this._patchLiveState();
-          // Clear remaining queued taps on bridge error so we don't spam errors
+        const ok = await this._sendOne(btn);
+        if (!ok) {
           this._txQueue.length = 0;
+          break;
         }
       }
     } finally {
@@ -1144,6 +1211,12 @@ class IrRemoteCard extends HTMLElement {
     this._txQueue = [];
     this._txBusy = false;
     this._fireResetTimer = null;
+    this._holdTimer = null;
+    this._holdActive = false;
+    this._holdStop = null;
+    this._suppressClickBtnId = null;
+    this._suppressClickUntil = 0;
+    this._onWindowBlur = () => this._cancelHold();
     this._keyEls = new Map();
 
     const style = document.createElement('style');
@@ -1407,7 +1480,50 @@ class IrRemoteCard extends HTMLElement {
         key.appendChild(tag);
       }
 
-      key.addEventListener('click', () => this._handleKeyPress(btn));
+      // Prevent iOS/Android long-press copy/callout menu on remote keys
+      key.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+      // Smart tap-and-hold repeat for step buttons (+/-/vol/airflow/temp/brightness)
+      if ((this._mode === 'control' || this._mode === 'preview') && this._isRepeatableButton(btn)) {
+        let startX = 0;
+        let startY = 0;
+        let pointerId = null;
+
+        key.addEventListener('pointerdown', (ev) => {
+          if (ev.button !== 0) return;
+          this._cancelHold();
+          startX = ev.clientX;
+          startY = ev.clientY;
+          pointerId = ev.pointerId;
+          this._holdTimer = setTimeout(() => {
+            this._holdTimer = null;
+            this._startHoldRepeat(btn);
+          }, 400);
+        });
+        key.addEventListener('pointermove', (ev) => {
+          if (pointerId === null || ev.pointerId !== pointerId) return;
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) {
+            pointerId = null;
+            this._cancelHold();
+          }
+        });
+        const endHold = () => {
+          pointerId = null;
+          this._cancelHold();
+        };
+        key.addEventListener('pointerup', endHold);
+        key.addEventListener('pointercancel', endHold);
+        key.addEventListener('pointerleave', endHold);
+      }
+
+      key.addEventListener('click', () => {
+        if (this._suppressClickBtnId === btn.id && Date.now() < this._suppressClickUntil) {
+          this._suppressClickBtnId = null;
+          this._suppressClickUntil = 0;
+          return;
+        }
+        this._handleKeyPress(btn);
+      });
       this._keyEls.set(btn.id, key);
       grid.appendChild(key);
     }
