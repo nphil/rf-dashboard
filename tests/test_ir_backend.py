@@ -24,6 +24,7 @@ from custom_components.rf_dashboard.ir_library import (
 )
 from custom_components.rf_dashboard.ir_store import IrRemoteStore, normalize_remote
 from custom_components.rf_dashboard.remote import VirtualIrRemote
+from custom_components.rf_dashboard.websocket_api import _resolve_room_climate
 
 
 class _FakeState:
@@ -506,3 +507,73 @@ async def test_virtual_ir_remote_entity_commands_and_power():
     await ent.async_send_command(["heat_up", "Power"])
     assert bridges.async_send.await_count == 4
     assert store.async_record_sent.await_count == 4
+
+
+def test_resolve_room_climate_prefers_area_entity_and_filters_outliers():
+    areas = [
+        SimpleNamespace(
+            id="dining_room",
+            name="Dining Room",
+            temperature_entity_id="sensor.dining_room_smart_temperature",
+            humidity_entity_id=None,
+        ),
+        SimpleNamespace(
+            id="office",
+            name="Office",
+            temperature_entity_id=None,
+            humidity_entity_id=None,
+        ),
+    ]
+    devices = [
+        SimpleNamespace(id="d1", area_id="office"),
+    ]
+    entities = [
+        SimpleNamespace(
+            entity_id="sensor.office_cpu_temperature",
+            domain="sensor",
+            device_id="d1",
+            area_id="office",
+            disabled_by=None,
+            hidden_by=None,
+            entity_category=None,
+            device_class="temperature",
+            original_device_class="temperature",
+        ),
+        SimpleNamespace(
+            entity_id="sensor.office_ecobee_temperature",
+            domain="sensor",
+            device_id="d1",
+            area_id="office",
+            disabled_by=None,
+            hidden_by=None,
+            entity_category=None,
+            device_class="temperature",
+            original_device_class="temperature",
+        ),
+    ]
+    states = {
+        "sensor.dining_room_smart_temperature": _FakeState(
+            "sensor.dining_room_smart_temperature",
+            "68.7",
+            {"unit_of_measurement": "°F", "device_class": "temperature"},
+        ),
+        "sensor.office_cpu_temperature": _FakeState(
+            "sensor.office_cpu_temperature",
+            "122.0",
+            {"unit_of_measurement": "°F", "device_class": "temperature", "friendly_name": "CPU Temperature"},
+        ),
+        "sensor.office_ecobee_temperature": _FakeState(
+            "sensor.office_ecobee_temperature",
+            "71.2",
+            {"unit_of_measurement": "°F", "device_class": "temperature", "friendly_name": "Ecobee Temperature"},
+        ),
+    }
+    hass, dev_reg, ent_reg, area_reg = _make_mock_hass(devices, entities, areas, states)
+
+    dining = _resolve_room_climate(hass, "Dining Room", area_reg, dev_reg, ent_reg)
+    assert dining["temperature"] == 68.7
+    assert dining["temperature_entity_id"] == "sensor.dining_room_smart_temperature"
+
+    office = _resolve_room_climate(hass, "Office", area_reg, dev_reg, ent_reg)
+    assert office["temperature"] == 71.2
+    assert office["temperature_entity_id"] == "sensor.office_ecobee_temperature"

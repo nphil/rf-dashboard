@@ -670,6 +670,13 @@ class IrRemoteCard extends HTMLElement {
     this._hass = hass;
     if (this._standalone && (first || !this._loadedOnce)) {
       this._loadStandalone();
+      return;
+    }
+    if (this._subTextEl && this._remote) {
+      const nextSub = this._buildSubtitle() || 'No bridge assigned';
+      if (this._subTextEl.textContent !== nextSub) {
+        this._subTextEl.textContent = nextSub;
+      }
     }
   }
 
@@ -805,20 +812,68 @@ class IrRemoteCard extends HTMLElement {
     }
   }
 
+  _liveNumericState(entityId) {
+    if (!entityId || !this._hass?.states) return null;
+    const st = this._hass.states[entityId];
+    if (!st || st.state === 'unavailable' || st.state === 'unknown') return null;
+    const num = Number(st.state);
+    if (!Number.isFinite(num)) return null;
+    return { value: num, unit: st.attributes?.unit_of_measurement || '' };
+  }
+
   _buildSubtitle() {
     const parts = [];
-    if (this._remote?.area) parts.push(this._remote.area);
-    const tel = this._bridge?.telemetry;
-    if (this._remote?.show_bridge_sensors !== false && tel) {
-      if (tel.temperature !== undefined) {
-        const num = Number(tel.temperature);
-        const formatted = Number.isFinite(num)
-          ? `${Math.round(num * 10) / 10}${tel.temperature_unit || ''}`
-          : `${tel.temperature}${tel.temperature_unit || ''}`;
-        parts.push(formatted);
+    const remoteArea = (this._remote?.area || '').trim();
+    if (remoteArea) parts.push(remoteArea);
+
+    if (this._remote?.show_bridge_sensors !== false) {
+      let tempVal = null;
+      let tempUnit = '';
+      let humVal = null;
+
+      // 1. Prefer the remote's own room climate (from HA Area / Smart Room sensors)
+      const rc = this._remote?.room_climate;
+      if (rc) {
+        const liveT = this._liveNumericState(rc.temperature_entity_id);
+        if (liveT) {
+          tempVal = liveT.value;
+          tempUnit = liveT.unit || rc.temperature_unit || '';
+        } else if (rc.temperature !== undefined) {
+          tempVal = Number(rc.temperature);
+          tempUnit = rc.temperature_unit || '';
+        }
+
+        const liveH = this._liveNumericState(rc.humidity_entity_id);
+        if (liveH) {
+          humVal = liveH.value;
+        } else if (rc.humidity !== undefined) {
+          humVal = Number(rc.humidity);
+        }
       }
-      if (tel.humidity !== undefined) {
-        parts.push(`${Math.round(Number(tel.humidity))}%`);
+
+      // 2. Only fall back to bridge telemetry if remote has no area or is in the same room as the bridge
+      const bridgeArea = (this._bridge?.area || '').trim();
+      const sameRoomAsBridge = !remoteArea || (bridgeArea && remoteArea.toLowerCase() === bridgeArea.toLowerCase());
+      const tel = this._bridge?.telemetry;
+      if (sameRoomAsBridge && tel) {
+        if (tempVal === null && tel.temperature !== undefined) {
+          const num = Number(tel.temperature);
+          if (Number.isFinite(num)) {
+            tempVal = num;
+            tempUnit = tel.temperature_unit || '';
+          }
+        }
+        if (humVal === null && tel.humidity !== undefined) {
+          const num = Number(tel.humidity);
+          if (Number.isFinite(num)) humVal = num;
+        }
+      }
+
+      if (tempVal !== null && Number.isFinite(tempVal)) {
+        parts.push(`${Math.round(tempVal * 10) / 10}${tempUnit}`);
+      }
+      if (humVal !== null && Number.isFinite(humVal)) {
+        parts.push(`${Math.round(humVal)}%`);
       }
     }
     if (!parts.length && this._bridge?.name) parts.push(this._bridge.name);
@@ -885,6 +940,7 @@ class IrRemoteCard extends HTMLElement {
 
       const subText = document.createElement('span');
       subText.textContent = this._buildSubtitle() || 'No bridge assigned';
+      this._subTextEl = subText;
       sub.appendChild(subText);
 
       if (remote.deployed === false) {

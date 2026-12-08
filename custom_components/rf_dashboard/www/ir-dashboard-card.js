@@ -1185,7 +1185,16 @@ class IrDashboardCard extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
-    if (first) this._bootstrap();
+    if (first) {
+      this._bootstrap();
+      return;
+    }
+    // Keep live room temperature/humidity updated on rendered remote cards
+    if (this._remotesBody) {
+      for (const card of this._remotesBody.querySelectorAll('ir-remote-card')) {
+        card.hass = hass;
+      }
+    }
   }
 
   getCardSize() {
@@ -3117,7 +3126,7 @@ class IrDashboardCard extends HTMLElement {
           wiz.draft.area ? h('span', { class: 'ir-pill' }, icon('mdi:home-outline'), wiz.draft.area) : null,
         ),
         h('div', { class: 'ir-toggle-row' },
-          h('div', {}, h('div', { style: { 'font-weight': '500' }, text: 'Show room temperature & humidity' }), h('div', { class: 'ui-meta', text: 'Displays companion sensors from your IR bridge.' })),
+          h('div', {}, h('div', { style: { 'font-weight': '500' }, text: 'Show room temperature & humidity' }), h('div', { class: 'ui-meta', text: 'Uses the room’s temperature & humidity sensors from Home Assistant.' })),
           h('input', { type: 'checkbox', class: 'ui-switch', checked: wiz.draft.show_bridge_sensors !== false, attrs: { role: 'switch' }, on: { change: (ev) => { wiz.draft.show_bridge_sensors = ev.target.checked; this._renderWizard(); } } }),
         ),
         h('div', { class: 'ir-toggle-row' },
@@ -3589,7 +3598,7 @@ class IrDashboardCard extends HTMLElement {
         ),
         h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Accent color' }), swatches),
         h('div', { class: 'ir-toggle-row' },
-          h('span', { class: 'ui-meta', text: 'Show bridge temp & humidity' }),
+          h('span', { class: 'ui-meta', text: 'Show room temp & humidity' }),
           h('input', { type: 'checkbox', class: 'ui-switch', checked: man.draft.show_bridge_sensors !== false, attrs: { role: 'switch' }, on: { change: (ev) => { man.draft.show_bridge_sensors = ev.target.checked; this._renderManual(); } } }),
         ),
         h('div', { class: 'ir-toggle-row' },

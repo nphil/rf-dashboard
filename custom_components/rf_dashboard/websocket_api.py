@@ -8,9 +8,14 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
 
 from .const import (
     ACCENT_SWATCHES,
@@ -58,6 +63,158 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_ir_library_delete_custom)
 
 
+_CLIMATE_EXCLUDE_TOKENS = (
+    "cpu",
+    "soc",
+    "internaltemperature",
+    "internal_temperature",
+    "device_temperature",
+    "chip",
+    "gpu",
+    "nvme",
+    "disk",
+    "processor",
+    "cold_air",
+    "warm_air",
+    "outlet",
+    "supply",
+    "exhaust",
+    "target",
+    "threshold",
+    "forecast",
+    "setpoint",
+    "adaptive_thermostat",
+    "freezer",
+    "fridge",
+    "aquarium",
+    "water_temp",
+    "soil",
+    "pothos",
+    "plant_sensor",
+    "sleep_mat",
+    "mat_temperature",
+    "mattress",
+    "washer",
+    "dryer",
+    "oven",
+)
+
+
+def _valid_numeric_state(hass: HomeAssistant, entity_id: str | None) -> tuple[float, str] | None:
+    if not entity_id:
+        return None
+    st = hass.states.get(entity_id)
+    if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
+        return None
+    try:
+        val = float(st.state)
+    except (TypeError, ValueError):
+        return None
+    unit = str(st.attributes.get("unit_of_measurement") or "")
+    return val, unit
+
+
+def _resolve_room_climate(
+    hass: HomeAssistant,
+    area_name: str | None,
+    area_reg: ar.AreaRegistry,
+    dev_reg: dr.DeviceRegistry,
+    ent_reg: er.EntityRegistry,
+) -> dict[str, Any] | None:
+    """Resolve ambient temperature & humidity for a remote's HA Area.
+
+    Prefers the Area's configured temperature_entity_id / humidity_entity_id
+    (such as Smart Room Temperature helpers), with a safe fallback to non-diagnostic
+    ambient sensors assigned to that Area.
+    """
+    if not area_name or not area_name.strip():
+        return None
+    target = area_name.strip().lower()
+    area = next(
+        (
+            a
+            for a in area_reg.async_list_areas()
+            if (a.name and a.name.strip().lower() == target)
+            or a.id.lower() == target
+        ),
+        None,
+    )
+    if area is None:
+        return None
+
+    result: dict[str, Any] = {"area_id": area.id, "source": "area"}
+
+    # 1. Official HA Area climate entities (preferred)
+    area_temp_eid = getattr(area, "temperature_entity_id", None)
+    if temp_reading := _valid_numeric_state(hass, area_temp_eid):
+        result["temperature"] = round(temp_reading[0], 1)
+        result["temperature_unit"] = temp_reading[1]
+        result["temperature_entity_id"] = area_temp_eid
+
+    area_hum_eid = getattr(area, "humidity_entity_id", None)
+    if hum_reading := _valid_numeric_state(hass, area_hum_eid):
+        result["humidity"] = round(hum_reading[0], 1)
+        result["humidity_entity_id"] = area_hum_eid
+
+    # 2. Fallback: scan enabled non-diagnostic ambient sensors in the area
+    if "temperature" not in result or "humidity" not in result:
+        for entry in ent_reg.entities.values():
+            if entry.disabled_by is not None or entry.hidden_by is not None:
+                continue
+            if entry.domain != "sensor" or entry.entity_category is not None:
+                continue
+            eid = entry.entity_id
+            dev = dev_reg.async_get(entry.device_id) if entry.device_id else None
+            ent_area = entry.area_id or (dev.area_id if dev else None)
+            if ent_area != area.id:
+                continue
+            st = hass.states.get(eid)
+            if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
+                continue
+            dc = st.attributes.get("device_class") or entry.device_class or entry.original_device_class
+            if dc not in ("temperature", "humidity"):
+                continue
+            hay = f"{eid} {st.attributes.get('friendly_name', '')}".lower()
+            if any(tok in hay for tok in _CLIMATE_EXCLUDE_TOKENS):
+                continue
+            if dc == "temperature" and "temperature" not in result:
+                if reading := _valid_numeric_state(hass, eid):
+                    result["temperature"] = round(reading[0], 1)
+                    result["temperature_unit"] = reading[1]
+                    result["temperature_entity_id"] = eid
+            elif dc == "humidity" and "humidity" not in result:
+                if reading := _valid_numeric_state(hass, eid):
+                    result["humidity"] = round(reading[0], 1)
+                    result["humidity_entity_id"] = eid
+            if "temperature" in result and "humidity" in result:
+                break
+
+    return result if ("temperature" in result or "humidity" in result) else None
+
+
+def _enrich_remotes(hass: HomeAssistant, remotes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Attach native remote entity_id and room climate readings to each remote."""
+    area_reg = ar.async_get(hass)
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+    climate_cache: dict[str, dict[str, Any] | None] = {}
+
+    for rem in remotes:
+        uid = f"{DOMAIN}_remote_{rem['id']}"
+        eid = ent_reg.async_get_entity_id("remote", DOMAIN, uid)
+        if eid:
+            rem["entity_id"] = eid
+        area_key = (rem.get("area") or "").strip().lower()
+        if area_key:
+            if area_key not in climate_cache:
+                climate_cache[area_key] = _resolve_room_climate(
+                    hass, rem.get("area"), area_reg, dev_reg, ent_reg
+                )
+            if climate_cache[area_key]:
+                rem["room_climate"] = dict(climate_cache[area_key])
+    return remotes
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "rf_dashboard/ir/list",
@@ -82,13 +239,7 @@ def ws_ir_list(
         (a.name for a in area_reg.async_list_areas() if a.name),
         key=str.lower,
     )
-    ent_reg = er.async_get(hass)
-    remotes = store.list_remotes()
-    for rem in remotes:
-        uid = f"{DOMAIN}_remote_{rem['id']}"
-        eid = ent_reg.async_get_entity_id("remote", DOMAIN, uid)
-        if eid:
-            rem["entity_id"] = eid
+    remotes = _enrich_remotes(hass, store.list_remotes())
     connection.send_result(
         msg["id"],
         {
@@ -122,13 +273,7 @@ def ws_ir_subscribe(
 
     @callback
     def _on_update() -> None:
-        ent_reg = er.async_get(hass)
-        remotes = store.list_remotes()
-        for rem in remotes:
-            uid = f"{DOMAIN}_remote_{rem['id']}"
-            eid = ent_reg.async_get_entity_id("remote", DOMAIN, uid)
-            if eid:
-                rem["entity_id"] = eid
+        remotes = _enrich_remotes(hass, store.list_remotes())
         connection.send_message(
             websocket_api.event_message(
                 msg["id"],
