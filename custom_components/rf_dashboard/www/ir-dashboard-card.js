@@ -3650,7 +3650,7 @@ class IrDashboardCard extends HTMLElement {
           h('div', { class: 'ir-field' },
             h('label', { class: 'ir-label', text: 'Keypad frame' }),
             h('select', { class: 'ir-select', on: { change: (ev) => { man.draft.chassis = ev.target.value; this._renderManual(); } } },
-              ...[['handset', 'Handset'], ['compact', 'Compact pad'], ['grid', 'Minimal grid']].map(([v, l]) => { const o = h('option', { value: v, text: l }); if ((man.draft.chassis || 'handset') === v) o.selected = true; return o; }),
+              ...[['handset', 'Handset'], ['curved', 'Curved wand'], ['compact', 'Compact pad'], ['grid', 'Minimal grid']].map(([v, l]) => { const o = h('option', { value: v, text: l }); if ((man.draft.chassis || 'handset') === v) o.selected = true; return o; }),
             ),
           ),
         ),

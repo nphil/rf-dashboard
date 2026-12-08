@@ -21,8 +21,8 @@ from .const import (
     STORAGE_VERSION,
 )
 
-VALID_CHASSIS = {"handset", "compact", "grid"}
-VALID_TONES = {"default", "accent", "muted", "danger"}
+VALID_CHASSIS = {"handset", "curved", "compact", "grid"}
+VALID_TONES = {"default", "accent", "warm", "cool", "muted", "danger"}
 VALID_KINDS = {"button", "divider"}
 VALID_VISUAL_MODES = {"svg", "image", "none"}
 VALID_IMAGE_FITS = {"contain", "cover"}

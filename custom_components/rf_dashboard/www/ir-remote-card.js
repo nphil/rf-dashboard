@@ -284,6 +284,49 @@ ha-icon { display: inline-flex; flex: none; }
   opacity: 1 !important;
 }
 
+/* Subtle AeroGarden-style ambient animations for device illustrations */
+.ir-anim-breathe {
+  animation: ir-breathe 5.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.ir-anim-shimmer {
+  animation: ir-shimmer 4.4s ease-in-out infinite;
+}
+.ir-anim-flow-l {
+  stroke-dasharray: 28 18;
+  animation: ir-flow-out 3.8s linear infinite;
+  opacity: 0.56;
+}
+.ir-anim-flow-r {
+  stroke-dasharray: 28 18;
+  animation: ir-flow-out 3.8s linear infinite;
+  opacity: 0.56;
+}
+.ir-anim-float-1 {
+  animation: ir-float-drift 4.8s ease-in-out infinite;
+}
+.ir-anim-float-2 {
+  animation: ir-float-drift 5.6s ease-in-out 1.4s infinite;
+}
+@keyframes ir-breathe {
+  0%, 100% { opacity: 0.42; transform: scale(0.985); }
+  50% { opacity: 0.86; transform: scale(1.015); }
+}
+@keyframes ir-shimmer {
+  0%, 100% { opacity: 0.35; transform: translateY(1px); }
+  50% { opacity: 0.78; transform: translateY(-2px); }
+}
+@keyframes ir-flow-out {
+  0% { stroke-dashoffset: 46; opacity: 0.32; }
+  45% { opacity: 0.72; }
+  100% { stroke-dashoffset: 0; opacity: 0.32; }
+}
+@keyframes ir-float-drift {
+  0%, 100% { opacity: 0.25; transform: translate(0, 1.5px); }
+  50% { opacity: 0.78; transform: translate(0, -2.5px); }
+}
+
 .ir-custom-img {
   display: block;
   width: 100%;
@@ -346,6 +389,32 @@ ha-icon { display: inline-flex; flex: none; }
 }
 .ir-handset[data-cols="3"] {
   max-width: 296px;
+}
+/* Curved metallic wand chassis inspired by Dyson magnetic remotes */
+.ir-handset[data-chassis="curved"] {
+  max-width: 234px;
+  border-radius: 30px;
+  padding: 11px 11px 16px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ir-ink) 11%, var(--ir-surface)) 0%,
+    color-mix(in srgb, var(--ir-ink) 5.5%, var(--ir-surface)) 48%,
+    color-mix(in srgb, var(--ir-ink) 9%, var(--ir-surface)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 18%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 16%, transparent),
+    0 6px 18px -10px color-mix(in srgb, #000000 50%, transparent);
+}
+.ir-handset[data-chassis="curved"] .ir-bezel {
+  border-radius: 20px;
+  padding: 9px 8px;
+  background: color-mix(in srgb, var(--ir-ink) 3.5%, var(--ir-surface));
+}
+.ir-handset[data-chassis="curved"] .ir-key {
+  border-radius: 999px;
+  min-height: 44px;
+  padding: 6px 8px;
 }
 .ir-handset[data-chassis="compact"] {
   max-width: 100%;
@@ -529,6 +598,26 @@ ha-icon { display: inline-flex; flex: none; }
 .ir-key[data-tone="accent"]:hover:not(:disabled) {
   background: color-mix(in srgb, var(--ir-accent) 23%, var(--ir-surface));
 }
+.ir-key[data-tone="warm"] {
+  background: color-mix(in srgb, #E85D4A 12%, var(--ir-surface));
+  border-color: color-mix(in srgb, #E85D4A 38%, transparent);
+}
+.ir-key[data-tone="warm"] ha-icon {
+  color: #E85D4A;
+}
+.ir-key[data-tone="warm"]:hover:not(:disabled) {
+  background: color-mix(in srgb, #E85D4A 20%, var(--ir-surface));
+}
+.ir-key[data-tone="cool"] {
+  background: color-mix(in srgb, #38BDF8 13%, var(--ir-surface));
+  border-color: color-mix(in srgb, #38BDF8 40%, transparent);
+}
+.ir-key[data-tone="cool"] ha-icon {
+  color: #38BDF8;
+}
+.ir-key[data-tone="cool"]:hover:not(:disabled) {
+  background: color-mix(in srgb, #38BDF8 21%, var(--ir-surface));
+}
 .ir-key[data-tone="danger"] ha-icon {
   color: var(--ir-err);
 }
@@ -620,7 +709,13 @@ ha-icon { display: inline-flex; flex: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .ir-card-wrap[data-firing="true"] .ir-wave-1,
-  .ir-card-wrap[data-firing="true"] .ir-wave-2 {
+  .ir-card-wrap[data-firing="true"] .ir-wave-2,
+  .ir-anim-breathe,
+  .ir-anim-shimmer,
+  .ir-anim-flow-l,
+  .ir-anim-flow-r,
+  .ir-anim-float-1,
+  .ir-anim-float-2 {
     animation: none !important;
   }
   .ir-key, .ir-art-glow { transition: none !important; }
@@ -663,14 +758,21 @@ class IrRemoteCard extends HTMLElement {
   }
 
   setConfig(config) {
-    if (!config || !config.remote_id) {
-      throw new Error('Specify remote_id in ir-remote-card configuration.');
+    if (!config) {
+      throw new Error('Invalid configuration for ir-remote-card.');
     }
+    const prevId = this._config?.remote_id;
     this._config = { ...config };
     this._standalone = true;
-    loadArt().then(() => this._render()).catch(() => {});
-    this._render();
-    if (this._hass) this._loadStandalone();
+    loadArt().then(() => this._syncOrRender()).catch(() => {});
+    if (this._config.remote_id !== prevId) {
+      this._loadedOnce = false;
+    }
+    if (this._hass && this._config.remote_id) {
+      this._loadStandalone();
+    } else {
+      this._render();
+    }
   }
 
   set hass(hass) {
@@ -793,6 +895,14 @@ class IrRemoteCard extends HTMLElement {
       if (this._sentButtonId === btnId) keyEl.dataset.sent = 'true';
       else delete keyEl.dataset.sent;
     }
+  }
+
+  static getConfigElement() {
+    return document.createElement('ir-remote-card-editor');
+  }
+
+  static getStubConfig() {
+    return { remote_id: '' };
   }
 
   getCardSize() {
@@ -1004,7 +1114,9 @@ class IrRemoteCard extends HTMLElement {
       const empty = document.createElement('div');
       empty.className = 'ir-empty-msg';
       empty.textContent = this._standalone
-        ? `Remote "${this._config?.remote_id || ''}" was not found.`
+        ? (this._config?.remote_id
+            ? `Remote "${this._config.remote_id}" was not found.`
+            : 'Choose a virtual remote in the card settings.')
         : 'No remote selected.';
       wrap.appendChild(empty);
       this._outerEl = wrap;
@@ -1293,6 +1405,96 @@ class IrRemoteCard extends HTMLElement {
 
 if (!customElements.get(CARD_TAG)) {
   customElements.define(CARD_TAG, IrRemoteCard);
+}
+
+class IrRemoteCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this._config = { remote_id: '' };
+    this._hass = null;
+    this._remotes = [];
+    this._loaded = false;
+  }
+
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._loaded && hass?.callWS) {
+      this._loaded = true;
+      hass.callWS({ type: 'rf_dashboard/ir/list' })
+        .then((res) => {
+          this._remotes = res?.remotes || [];
+          if (!this._config.remote_id && this._remotes.length > 0) {
+            this._emit({ ...this._config, remote_id: this._remotes[0].id });
+          }
+          this._render();
+        })
+        .catch(() => this._render());
+    }
+  }
+
+  _emit(next) {
+    this._config = next;
+    this.dispatchEvent(new CustomEvent('config-changed', {
+      detail: { config: next },
+      bubbles: true,
+      composed: true,
+    }));
+  }
+
+  _render() {
+    const root = this.shadowRoot;
+    if (!root) return;
+    const style = document.createElement('style');
+    style.textContent = `
+      :host { display: block; font-family: var(--primary-font-family, system-ui, sans-serif); }
+      .ed { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+      label { font-size: 13px; font-weight: 500; color: var(--secondary-text-color); }
+      select {
+        font: inherit; font-size: 14px; padding: 10px 12px; border-radius: 10px;
+        background: var(--card-background-color, #1e232a);
+        color: var(--primary-text-color, #fff);
+        border: 1px solid var(--divider-color, rgba(255,255,255,0.14));
+      }
+      .hint { font-size: 12px; color: var(--secondary-text-color); }
+    `;
+    const wrap = document.createElement('div');
+    wrap.className = 'ed';
+    const lbl = document.createElement('label');
+    lbl.textContent = 'Virtual IR remote';
+    const sel = document.createElement('select');
+    if (!this._remotes.length) {
+      const opt = document.createElement('option');
+      opt.value = this._config.remote_id || '';
+      opt.textContent = this._config.remote_id || 'Loading remotes…';
+      sel.appendChild(opt);
+    } else {
+      for (const rem of this._remotes) {
+        const opt = document.createElement('option');
+        opt.value = rem.id;
+        opt.textContent = rem.area ? `${rem.name} (${rem.area})` : rem.name;
+        if (rem.id === this._config.remote_id) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+    sel.addEventListener('change', (ev) => {
+      this._emit({ ...this._config, remote_id: ev.target.value });
+    });
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = 'Place any RF Dashboard virtual remote on any Home Assistant dashboard.';
+    wrap.append(lbl, sel, hint);
+    root.replaceChildren(style, wrap);
+  }
+}
+
+if (!customElements.get('ir-remote-card-editor')) {
+  customElements.define('ir-remote-card-editor', IrRemoteCardEditor);
 }
 
 window.customCards = window.customCards || [];

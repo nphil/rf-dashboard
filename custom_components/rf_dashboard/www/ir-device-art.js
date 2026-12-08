@@ -7,6 +7,7 @@ export const DEVICE_TYPE_FALLBACK = [
   { id: 'tower_fan', name: 'Tower / Standing Fan', group: 'Climate & air', icon: 'mdi:fan', accent: '#22D3EE', default_columns: 2, default_chassis: 'handset', hint: 'Oscillating tower or pedestal fan' },
   { id: 'ceiling_fan', name: 'Ceiling Fan', group: 'Climate & air', icon: 'mdi:ceiling-fan', accent: '#38BDF8', default_columns: 2, default_chassis: 'compact', hint: 'Overhead fan and light kit' },
   { id: 'air_purifier', name: 'Air Purifier', group: 'Climate & air', icon: 'mdi:air-purifier', accent: '#5DA271', default_columns: 2, default_chassis: 'handset', hint: 'HEPA room purifier' },
+  { id: 'bladeless_purifier', name: 'Bladeless Purifier / Hot+Cool', group: 'Climate & air', icon: 'mdi:air-filter', accent: '#38BDF8', default_columns: 2, default_chassis: 'curved', hint: 'Dyson Pure Hot+Cool or bladeless fan' },
   { id: 'humidifier', name: 'Humidifier / Dehumidifier', group: 'Climate & air', icon: 'mdi:air-humidifier', accent: '#38BDF8', default_columns: 2, default_chassis: 'compact', hint: 'Mist humidifier or dehumidifier' },
   { id: 'fireplace', name: 'Electric Fireplace', group: 'Climate & air', icon: 'mdi:fireplace', accent: '#F59E0B', default_columns: 2, default_chassis: 'compact', hint: 'Flame brightness and heat control' },
   { id: 'tv', name: 'Television', group: 'Entertainment', icon: 'mdi:television', accent: '#3FA7A0', default_columns: 3, default_chassis: 'handset', hint: 'Power, input, volume, and channels' },
@@ -64,6 +65,18 @@ export const SUGGESTED_BUTTONS = {
     { id: 'auto', label: 'Auto', sublabel: 'Sensor mode', icon: 'mdi:air-purifier', span: 1, tone: 'default', kind: 'button', repeats: 1 },
     { id: 'sleep', label: 'Sleep', sublabel: 'Quiet', icon: 'mdi:sleep', span: 1, tone: 'default', kind: 'button', repeats: 1 },
     { id: 'timer', label: 'Timer', sublabel: '', icon: 'mdi:clock-outline', span: 1, tone: 'default', kind: 'button', repeats: 1 },
+  ],
+  bladeless_purifier: [
+    { id: 'power', label: 'Power', sublabel: 'Standby On / Off', icon: 'mdi:power', span: 1, tone: 'accent', kind: 'button', repeats: 1 },
+    { id: 'timer', label: 'Timer', sublabel: 'Sleep off', icon: 'mdi:clock-outline', span: 1, tone: 'default', kind: 'button', repeats: 1 },
+    { id: 'heat_up', label: 'Heat +', sublabel: 'Warmer target', icon: 'mdi:thermometer-plus', span: 1, tone: 'warm', kind: 'button', repeats: 1 },
+    { id: 'fan_up', label: 'Airflow +', sublabel: 'Speed 1–10', icon: 'mdi:fan-plus', span: 1, tone: 'default', kind: 'button', repeats: 1 },
+    { id: 'heat_down', label: 'Heat −', sublabel: 'Cooler target', icon: 'mdi:thermometer-minus', span: 1, tone: 'warm', kind: 'button', repeats: 1 },
+    { id: 'fan_down', label: 'Airflow −', sublabel: 'Speed 1–10', icon: 'mdi:fan-minus', span: 1, tone: 'default', kind: 'button', repeats: 1 },
+    { id: 'cool_mode', label: 'Cool', sublabel: 'Fan mode', icon: 'mdi:snowflake', span: 1, tone: 'cool', kind: 'button', repeats: 1 },
+    { id: 'rotate', label: 'Oscillate', sublabel: 'Sweep on / off', icon: 'mdi:arrow-left-right', span: 1, tone: 'default', kind: 'button', repeats: 1 },
+    { id: 'direct', label: 'Jet Focus', sublabel: 'Personal beam', icon: 'mdi:target-variant', span: 1, tone: 'default', kind: 'button', repeats: 1 },
+    { id: 'spread', label: 'Diffused', sublabel: 'Wide room air', icon: 'mdi:weather-windy', span: 1, tone: 'default', kind: 'button', repeats: 1 },
   ],
   humidifier: [
     { id: 'power', label: 'Power', sublabel: 'On / Off', icon: 'mdi:power', span: 2, tone: 'accent', kind: 'button', repeats: 1 },
@@ -187,7 +200,7 @@ const SVG_SHAPES = {
     <!-- Ambient temperature indicator strip -->
     <rect class="ir-art-glow" x="164.5" y="54" width="3" height="44" rx="1.5" fill="var(--ir-accent)" opacity="0.88"/>
     <!-- Subtle convection warmth lines above fins -->
-    <path class="ir-art-glow" d="M88 16 Q91 11 88 7 M110 15 Q113 10 110 6 M132 16 Q135 11 132 7" fill="none" stroke="var(--ir-accent)" stroke-width="1.6" stroke-linecap="round" opacity="0.55"/>
+    <path class="ir-art-glow ir-anim-shimmer" d="M88 16 Q91 11 88 7 M110 15 Q113 10 110 6 M132 16 Q135 11 132 7" fill="none" stroke="var(--ir-accent)" stroke-width="1.6" stroke-linecap="round" opacity="0.58"/>
   `,
 
   ac: () => `
@@ -253,6 +266,50 @@ const SVG_SHAPES = {
       <rect x="96" y="94" width="48" height="3" rx="1.5"/>
       <rect x="96" y="102" width="48" height="3" rx="1.5"/>
     </g>
+  `,
+
+  bladeless_purifier: () => `
+    <ellipse cx="120" cy="123" rx="46" ry="4.5" fill="currentColor" opacity="0.16"/>
+    <!-- Ambient purifying aura breathing softly inside the Air Multiplier loop -->
+    <ellipse class="ir-art-glow ir-anim-breathe" cx="120" cy="48" rx="34" ry="38" fill="var(--ir-accent)" opacity="0.14"/>
+
+    <!-- Sculpted oval Dyson Air Multiplier loop (outer satin shell + recessed inner channel) -->
+    <rect x="94" y="10" width="52" height="72" rx="26" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-opacity="0.38" stroke-width="1.4"/>
+    <rect x="102.5" y="18.5" width="35" height="55" rx="17.5" fill="#0d1117" fill-opacity="0.58" stroke="currentColor" stroke-opacity="0.22" stroke-width="1"/>
+    <!-- Inner illuminated airflow aperture lip -->
+    <rect class="ir-art-glow ir-anim-breathe" x="104.5" y="20.5" width="31" height="51" rx="15.5" fill="none" stroke="var(--ir-accent)" stroke-width="1.4" opacity="0.72"/>
+
+    <!-- Neck collar + subtle LED temp readout (mirrors HP01 collar) -->
+    <path d="M98 81 C98 78 142 78 142 81 L145 90 L95 90 Z" fill="currentColor" fill-opacity="0.26" stroke="currentColor" stroke-opacity="0.32" stroke-width="1"/>
+    <rect x="112" y="81.5" width="16" height="7" rx="3" fill="#0d1117" opacity="0.74"/>
+    <text x="120" y="86.8" text-anchor="middle" font-size="6.4" font-weight="600" font-family="ui-monospace, monospace" fill="var(--ir-accent)" opacity="0.95">70</text>
+
+    <!-- 360° perforated cylindrical HEPA filter base -->
+    <rect x="94" y="90" width="52" height="29" rx="7" fill="currentColor" fill-opacity="0.20" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.2"/>
+    <g fill="currentColor" opacity="0.34">
+      <circle cx="102" cy="96" r="1.15"/><circle cx="108" cy="96" r="1.15"/><circle cx="114" cy="96" r="1.15"/><circle cx="120" cy="96" r="1.15"/><circle cx="126" cy="96" r="1.15"/><circle cx="132" cy="96" r="1.15"/><circle cx="138" cy="96" r="1.15"/>
+      <circle cx="105" cy="102" r="1.15"/><circle cx="111" cy="102" r="1.15"/><circle cx="117" cy="102" r="1.15"/><circle cx="123" cy="102" r="1.15"/><circle cx="129" cy="102" r="1.15"/><circle cx="135" cy="102" r="1.15"/>
+      <circle cx="102" cy="108" r="1.15"/><circle cx="108" cy="108" r="1.15"/><circle cx="114" cy="108" r="1.15"/><circle cx="120" cy="108" r="1.15"/><circle cx="126" cy="108" r="1.15"/><circle cx="132" cy="108" r="1.15"/><circle cx="138" cy="108" r="1.15"/>
+      <circle cx="105" cy="114" r="1.15"/><circle cx="111" cy="114" r="1.15"/><circle cx="117" cy="114" r="1.15"/><circle cx="123" cy="114" r="1.15"/><circle cx="129" cy="114" r="1.15"/><circle cx="135" cy="114" r="1.15"/>
+    </g>
+    <!-- Base pedestal rim -->
+    <rect x="89" y="118" width="62" height="4" rx="2" fill="currentColor" opacity="0.34"/>
+
+    <!-- Subtle animated laminar airflow streams gliding outward from the loop -->
+    <g class="ir-art-glow ir-anim-flow-l" fill="none" stroke="var(--ir-accent)" stroke-width="1.5" stroke-linecap="round">
+      <path d="M84 32 Q66 30 48 34"/>
+      <path d="M82 47 Q62 45 42 49"/>
+      <path d="M84 62 Q66 60 50 64"/>
+    </g>
+    <g class="ir-art-glow ir-anim-flow-r" fill="none" stroke="var(--ir-accent)" stroke-width="1.5" stroke-linecap="round">
+      <path d="M156 32 Q174 30 192 34"/>
+      <path d="M158 47 Q178 45 198 49"/>
+      <path d="M156 62 Q174 60 190 64"/>
+    </g>
+    <!-- Gentle purified air micro-particles -->
+    <circle class="ir-art-glow ir-anim-float-1" cx="72" cy="40" r="1.6" fill="var(--ir-accent)" opacity="0.6"/>
+    <circle class="ir-art-glow ir-anim-float-2" cx="168" cy="54" r="1.6" fill="var(--ir-accent)" opacity="0.6"/>
+    <circle class="ir-art-glow ir-anim-float-1" cx="174" cy="36" r="1.2" fill="var(--ir-accent)" opacity="0.5"/>
   `,
 
   humidifier: () => `
