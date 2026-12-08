@@ -14,6 +14,14 @@ from custom_components.rf_dashboard.ir_bridges import (
     discover_bridges,
     parse_pronto_hex,
 )
+from custom_components.rf_dashboard.ir_library import (
+    IrCodeLibrary,
+    decode_broadlink_b64_to_timings,
+    encode_flipper_parsed,
+    parse_flipper_ir_text,
+    parse_smartir_json,
+    trim_raw_timings,
+)
 from custom_components.rf_dashboard.ir_store import IrRemoteStore, normalize_remote
 
 
@@ -325,3 +333,117 @@ async def test_send_uses_z2m_text_when_tuya_code_present():
         {"entity_id": "text.living_room_ir_remote_ir_code_to_send", "value": "BUoCEQ=="},
         blocking=True,
     )
+
+
+def test_flipper_ir_parser_raw_and_parsed_and_trimming():
+    sample = """
+Filetype: IR signals file
+Version: 1
+#
+name: Power
+type: parsed
+protocol: NEC
+address: 04 00 00 00
+command: 08 00 00 00
+#
+name: Plus
+type: raw
+frequency: 38000
+duty_cycle: 0.330000
+data: 1293 390 1295 392 449 1225 1293 390 1295 391 450 1224 1293 7152 1293 390 1295 392 449 1225 1293 390 1295 391 450 1224 1293 7152
+"""
+    buttons = parse_flipper_ir_text(sample)
+    assert len(buttons) == 2
+    assert buttons[0]["label"] == "Power"
+    assert buttons[0]["icon"] == "mdi:power"
+    assert buttons[0]["signal"]["format"] == "raw_timings"
+    assert len(buttons[0]["signal"]["timings"]) >= 64
+    assert buttons[1]["label"] == "Plus"
+    assert buttons[1]["icon"] == "mdi:plus"
+    assert buttons[1]["signal"]["timings"][0] == 1293
+    assert buttons[1]["signal"]["timings"][1] == -390
+
+    # Trimming caps excessively long hold-repeat raw captures cleanly
+    long_raw = [1200, 400] * 11 + [1200, 8000]
+    repeated = long_raw * 20
+    trimmed = trim_raw_timings(repeated, max_pulses=240)
+    assert len(trimmed) <= 240
+    assert trimmed[0] > 0 and trimmed[1] < 0
+
+    enc = encode_flipper_parsed("Samsung32", "07 00 00 00", "02 00 00 00")
+    assert enc is not None and len(enc[0]) >= 64
+
+
+def test_smartir_broadlink_decoding():
+    # Minimal valid Broadlink IR packet (0x26 header, 8 bytes payload: 4 pairs + 0x0D05 trailer)
+    import base64
+
+    pkt = bytes([0x26, 0x00, 0x0A, 0x00, 0x1D, 0x0E, 0x0E, 0x1D, 0x0E, 0x0E, 0x1D, 0x0E, 0x0D, 0x05])
+    b64 = base64.b64encode(pkt).decode()
+    timings = decode_broadlink_b64_to_timings(b64)
+    assert timings is not None
+    assert len(timings) == 8
+    assert timings[0] > 0 and timings[1] < 0
+
+    smart_json = (
+        '{"manufacturer":"Dreo","supportedModels":["Solaris"],"supportedController":"Broadlink",'
+        f'"commands":{{"power":"{b64}"}}}}'
+    )
+    parsed = parse_smartir_json(smart_json)
+    assert parsed is not None
+    brand, model, btns = parsed
+    assert brand == "Dreo"
+    assert model == "Solaris"
+    assert len(btns) == 1
+    assert btns[0]["signal"]["timings"] == timings
+
+
+@pytest.mark.asyncio
+async def test_library_upload_browse_and_delete(tmp_path):
+    hass = MagicMock()
+    hass.bus = MagicMock()
+    hass.config = MagicMock()
+    hass.config.path = lambda *parts: str(tmp_path.joinpath(*parts))
+
+    async def _exec(fn, *args):
+        return fn(*args)
+
+    hass.async_add_executor_job = _exec
+
+    with patch("custom_components.rf_dashboard.ir_library.Store") as store_cls:
+        fake_store = MagicMock()
+        fake_store.async_load = AsyncMock(return_value=None)
+        fake_store.async_save = AsyncMock()
+        store_cls.return_value = fake_store
+
+        lib = IrCodeLibrary(hass)
+        await lib.async_setup()
+
+        ir_text = """
+Filetype: IR signals file
+Version: 1
+name: Power
+type: parsed
+protocol: NEC
+address: 04 00 00 00
+command: 08 00 00 00
+name: Mode
+type: parsed
+protocol: NEC
+address: 04 00 00 00
+command: 09 00 00 00
+"""
+        uploaded = await lib.async_upload_custom("Dreo", "OH310", "oil_heater", "dreo.ir", ir_text)
+        assert uploaded["brand"] == "Dreo"
+        assert uploaded["button_count"] == 2
+
+        browse = await lib.async_browse(device_type="oil_heater", brand="Dreo", query="oh310")
+        assert browse["total"] == 1
+        assert browse["brands"][0]["brand"] == "Dreo"
+
+        detail = await lib.async_get_device(uploaded["id"])
+        assert len(detail["buttons"]) == 2
+
+        assert await lib.async_delete_custom(uploaded["id"]) is True
+        after = await lib.async_browse(device_type="oil_heater")
+        assert after["total"] == 0

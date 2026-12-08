@@ -73,6 +73,8 @@ ha-icon { display: inline-flex; flex: none; }
   border: var(--restore-card-border-width, var(--ha-card-border-width, 1px)) solid var(--ha-card-border-color, var(--ir-line));
   box-shadow: var(--restore-card-box-shadow, var(--ha-card-box-shadow, none));
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   height: 100%;
 }
 :host([embedded="plain"]) .ir-card-wrap {

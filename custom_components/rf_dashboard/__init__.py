@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
 from typing import Any
@@ -21,11 +22,12 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.loader import async_get_integration
 
 from .const import ASSET_BASE, CARD_RESOURCES, DEFAULT_LEARN_TIMEOUT, DOMAIN
 from .ir_bridges import IrBridgeManager
+from .ir_library import IrCodeLibrary
 from .ir_store import IrRemoteStore
 from .websocket_api import async_register_websocket_api
 
@@ -60,12 +62,48 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = IrRemoteStore(hass)
     await store.async_load()
     bridges = IrBridgeManager(hass)
+    library = IrCodeLibrary(hass)
+    await library.async_setup()
 
     hass.data[DOMAIN] = {
         "entry_id": entry.entry_id,
         "store": store,
         "bridges": bridges,
+        "library": library,
     }
+
+    async def _scheduled_library_check(_now: Any) -> None:
+        schedule = library.auto_update
+        if schedule == "manual":
+            return
+        status = await library.async_get_status()
+        if not status.get("installed"):
+            return
+        min_age = timedelta(hours=23) if schedule == "daily" else timedelta(days=6, hours=23)
+        now_utc = datetime.now(timezone.utc)
+        needs_check = False
+        for src in status.get("sources", []):
+            last_str = src.get("last_checked")
+            if not last_str:
+                needs_check = True
+                break
+            try:
+                last_dt = datetime.fromisoformat(last_str)
+                if now_utc - last_dt >= min_age:
+                    needs_check = True
+                    break
+            except ValueError:
+                needs_check = True
+                break
+        if needs_check:
+            try:
+                await library.async_sync(force=False)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Scheduled IR library check skipped: %s", err)
+
+    entry.async_on_unload(
+        async_track_time_interval(hass, _scheduled_library_check, timedelta(hours=12))
+    )
 
     if not hass.data.get(_WS_KEY):
         hass.data[_WS_KEY] = True

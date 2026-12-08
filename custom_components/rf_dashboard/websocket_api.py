@@ -19,6 +19,7 @@ from .const import (
     DOMAIN,
 )
 from .ir_bridges import IrBridgeManager, discover_bridges
+from .ir_library import IrCodeLibrary
 from .ir_store import IrRemoteStore
 
 
@@ -27,6 +28,13 @@ def _get_runtime(hass: HomeAssistant) -> tuple[IrRemoteStore, IrBridgeManager]:
     if not runtime or "store" not in runtime or "bridges" not in runtime:
         raise HomeAssistantError("RF Dashboard integration is not loaded.")
     return runtime["store"], runtime["bridges"]
+
+
+def _get_library(hass: HomeAssistant) -> IrCodeLibrary:
+    runtime = hass.data.get(DOMAIN)
+    if not runtime or "library" not in runtime:
+        raise HomeAssistantError("RF Dashboard IR library is not loaded.")
+    return runtime["library"]
 
 
 def async_register_websocket_api(hass: HomeAssistant) -> None:
@@ -40,6 +48,13 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_ir_remote_delete)
     websocket_api.async_register_command(hass, ws_ir_remote_duplicate)
     websocket_api.async_register_command(hass, ws_ir_remote_reorder)
+    websocket_api.async_register_command(hass, ws_ir_library_status)
+    websocket_api.async_register_command(hass, ws_ir_library_sync)
+    websocket_api.async_register_command(hass, ws_ir_library_settings)
+    websocket_api.async_register_command(hass, ws_ir_library_browse)
+    websocket_api.async_register_command(hass, ws_ir_library_device)
+    websocket_api.async_register_command(hass, ws_ir_library_upload)
+    websocket_api.async_register_command(hass, ws_ir_library_delete_custom)
 
 
 @websocket_api.websocket_command(
@@ -327,3 +342,175 @@ async def ws_ir_remote_reorder(
         return
 
     connection.send_result(msg["id"], {"remotes": remotes})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "rf_dashboard/ir/library/status"})
+@websocket_api.async_response
+async def ws_ir_library_status(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return local IR database status, counts, and sync schedule."""
+    try:
+        lib = _get_library(hass)
+        status = await lib.async_get_status()
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "library_error", str(err))
+        return
+    connection.send_result(msg["id"], status)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "rf_dashboard/ir/library/sync",
+        vol.Optional("force", default=False): bool,
+        vol.Optional("source_id"): vol.Any(str, None),
+    }
+)
+@websocket_api.async_response
+async def ws_ir_library_sync(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Download or check updates for Flipper-IRDB and SmartIR."""
+    try:
+        lib = _get_library(hass)
+        status = await lib.async_sync(force=msg["force"], source_id=msg.get("source_id"))
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "sync_failed", str(err))
+        return
+    connection.send_result(msg["id"], status)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "rf_dashboard/ir/library/settings",
+        vol.Required("auto_update"): vol.In(["daily", "weekly", "manual"]),
+    }
+)
+@websocket_api.async_response
+async def ws_ir_library_settings(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Update auto-update schedule for the local IR database."""
+    try:
+        lib = _get_library(hass)
+        settings = await lib.async_set_settings(msg["auto_update"])
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "settings_failed", str(err))
+        return
+    connection.send_result(msg["id"], settings)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "rf_dashboard/ir/library/browse",
+        vol.Optional("device_type"): vol.Any(str, None),
+        vol.Optional("brand"): vol.Any(str, None),
+        vol.Optional("query"): vol.Any(str, None),
+        vol.Optional("source"): vol.Any(str, None),
+        vol.Optional("limit", default=40): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+        vol.Optional("offset", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=50000)),
+    }
+)
+@websocket_api.async_response
+async def ws_ir_library_browse(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Faceted search across local IR library by device type, brand, and query."""
+    try:
+        lib = _get_library(hass)
+        res = await lib.async_browse(
+            device_type=msg.get("device_type"),
+            brand=msg.get("brand"),
+            query=msg.get("query"),
+            source=msg.get("source"),
+            limit=msg["limit"],
+            offset=msg["offset"],
+        )
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "browse_failed", str(err))
+        return
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "rf_dashboard/ir/library/device",
+        vol.Required("device_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_ir_library_device(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return full buttons and IR signals for a library device."""
+    try:
+        lib = _get_library(hass)
+        dev = await lib.async_get_device(msg["device_id"])
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "not_found", str(err))
+        return
+    connection.send_result(msg["id"], {"device": dev})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "rf_dashboard/ir/library/upload",
+        vol.Optional("brand", default=""): str,
+        vol.Optional("model", default=""): str,
+        vol.Optional("device_type", default="custom"): str,
+        vol.Optional("filename", default="custom.ir"): str,
+        vol.Required("content"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_ir_library_upload(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Upload a custom Flipper .ir or SmartIR/RF-Dashboard .json file into local DB."""
+    try:
+        lib = _get_library(hass)
+        res = await lib.async_upload_custom(
+            brand=msg["brand"],
+            model=msg["model"],
+            device_type=msg["device_type"],
+            filename=msg["filename"],
+            content=msg["content"],
+        )
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "upload_failed", str(err))
+        return
+    connection.send_result(msg["id"], {"device": res})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "rf_dashboard/ir/library/delete_custom",
+        vol.Required("device_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_ir_library_delete_custom(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Delete a user-uploaded custom IR library entry."""
+    try:
+        lib = _get_library(hass)
+        deleted = await lib.async_delete_custom(msg["device_id"])
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "delete_failed", str(err))
+        return
+    connection.send_result(msg["id"], {"deleted": deleted})

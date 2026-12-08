@@ -1,7 +1,8 @@
 // IR Dashboard custom Lovelace card — the IR tab of RF Dashboard.
-// Zero-dependency ES module + Shadow DOM. Shares ./rf-dashboard-ui.js with the RF and
-// Bluetooth views, embeds ./ir-remote-card.js for live virtual remote cards, and uses
-// ./ir-device-art.js for architectural device SVGs and smart client-side image import.
+// Mobile-first zero-horizontal-scroll design across phone (iPhone), tablet, laptop,
+// desktop, and wall displays. Includes the 3-step Guided Wizard, Manual Custom Remote
+// Builder, searchable 9,000+ local IR Code Library (Flipper-IRDB + SmartIR + custom
+// uploads), and IR Library auto-update settings.
 
 const CARD_TAG = 'ir-dashboard-card';
 const VERSION_QUERY = new URL(import.meta.url).search;
@@ -45,6 +46,12 @@ const ADAPTER_LABELS = {
   z2m_tuya: 'Zigbee2MQTT IR',
   ha_infrared: 'Native HA Infrared',
   ha_remote: 'HA Remote Bridge',
+};
+
+const SOURCE_LABELS = {
+  flipper_irdb: 'Flipper-IRDB',
+  smartir: 'SmartIR',
+  custom: 'Custom',
 };
 
 const QUICK_ICONS = [
@@ -155,10 +162,33 @@ function fmtKb(bytes) {
   return bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 102.4) / 10} KB`;
 }
 
+function fmtCount(n) {
+  try { return Number(n || 0).toLocaleString(); } catch { return String(n || 0); }
+}
+
+function fmtShortDate(iso) {
+  if (!iso) return 'Never';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Never';
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
 const CARD_CSS = `
+:host {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+.ui-shell, .ui-module {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+.ui-verdict-aside {
+  flex-wrap: wrap;
+}
+
 .ir-bridges-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
   gap: 14px;
 }
 .ir-bridge-card {
@@ -171,21 +201,14 @@ const CARD_CSS = `
   border: 1px solid color-mix(in srgb, var(--c-ink) 9%, transparent);
   min-width: 0;
 }
-.ir-bridge-card[data-selected="true"] {
-  border-color: var(--c-accent);
-}
+.ir-bridge-card[data-selected="true"] { border-color: var(--c-accent); }
 .ir-bridge-top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
 }
-.ir-bridge-id {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
+.ir-bridge-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ir-bridge-name {
   font-size: 15px;
   font-weight: 600;
@@ -194,16 +217,8 @@ const CARD_CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ir-bridge-model {
-  font-size: 12.5px;
-  line-height: 17px;
-  color: var(--c-muted);
-}
-.ir-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
+.ir-bridge-model { font-size: 12.5px; line-height: 17px; color: var(--c-muted); }
+.ir-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .ir-pill {
   display: inline-flex;
   align-items: center;
@@ -216,6 +231,7 @@ const CARD_CSS = `
   color: var(--c-ink);
   background: color-mix(in srgb, var(--c-ink) 7%, transparent);
   font-variant-numeric: tabular-nums;
+  max-width: 100%;
 }
 .ir-pill ha-icon { --mdc-icon-size: 14px; color: var(--c-muted); }
 .ir-pill.muted { color: var(--c-muted); }
@@ -231,16 +247,11 @@ const CARD_CSS = `
 /* Remotes Gallery */
 .ir-gallery {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 312px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 306px), 1fr));
   gap: 18px;
   align-items: stretch;
 }
-.ir-filters {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
+.ir-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; max-width: 100%; }
 
 /* Starter Empty State */
 .ir-starter {
@@ -259,29 +270,12 @@ const CARD_CSS = `
     radial-gradient(ellipse 75% 65% at 90% 10%, color-mix(in srgb, #E87B35 14%, transparent), transparent 70%),
     var(--c-recess);
   border: 1px solid color-mix(in srgb, #E87B35 26%, transparent);
+  min-width: 0;
 }
-.ir-starter-title {
-  font-size: 18px;
-  line-height: 24px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-}
-.ir-starter-body {
-  font-size: 13.5px;
-  line-height: 20px;
-  color: var(--c-muted);
-  margin-top: 4px;
-}
-.ir-starter-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.ir-starter-alt {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
+.ir-starter-title { font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.015em; }
+.ir-starter-body { font-size: 13.5px; line-height: 20px; color: var(--c-muted); margin-top: 4px; }
+.ir-starter-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.ir-starter-alt { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ir-starter-tile {
   appearance: none;
   border: 1px solid color-mix(in srgb, var(--c-ink) 10%, transparent);
@@ -295,6 +289,7 @@ const CARD_CSS = `
   gap: 14px;
   cursor: pointer;
   flex: 1 1 auto;
+  min-width: 0;
   transition: border-color 150ms ease, background-color 150ms ease;
 }
 .ir-starter-tile:hover:not(:disabled) {
@@ -316,7 +311,7 @@ const CARD_CSS = `
 .ir-starter-tile-t { font-size: 14.5px; font-weight: 600; }
 .ir-starter-tile-s { font-size: 12.5px; color: var(--c-muted); margin-top: 2px; line-height: 17px; }
 
-/* Dialogs */
+/* Dialogs — Centered modal on desktop/tablet, full-bleed mobile sheet on phone */
 dialog.ir-dlg {
   border: 1px solid color-mix(in srgb, var(--c-ink) 14%, transparent);
   padding: 0;
@@ -325,14 +320,15 @@ dialog.ir-dlg {
   background: var(--ha-dialog-surface-background, var(--c-surface));
   box-shadow: 0 28px 72px rgba(0, 0, 0, 0.42);
   width: min(880px, calc(100vw - 24px));
-  max-height: calc(100vh - 32px);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 32px);
   overflow: hidden;
   display: none;
   flex-direction: column;
 }
 dialog.ir-dlg[open] { display: flex; }
 dialog.ir-dlg.ir-dlg-manual { width: min(1060px, calc(100vw - 24px)); }
-dialog.ir-dlg.ir-dlg-sm { width: min(500px, calc(100vw - 24px)); }
+dialog.ir-dlg.ir-dlg-sm { width: min(560px, calc(100vw - 24px)); }
 dialog.ir-dlg::backdrop {
   background: rgba(8, 12, 18, 0.54);
   backdrop-filter: blur(4px);
@@ -341,27 +337,32 @@ dialog.ir-dlg::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 16px 22px;
+  gap: 10px;
+  padding: 15px 20px;
   border-bottom: 1px solid var(--c-line);
   flex: none;
+  min-width: 0;
 }
 .ir-dlg-head-l {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 .ir-dlg-title {
-  font-size: 18px;
-  line-height: 24px;
+  font-size: 17px;
+  line-height: 23px;
   font-weight: 600;
   letter-spacing: -0.015em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ir-dlg-head-r {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: none;
 }
 .ir-close-btn {
@@ -369,21 +370,37 @@ dialog.ir-dlg::backdrop {
   border: 0;
   background: transparent;
   color: var(--c-muted);
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   display: grid;
   place-items: center;
   cursor: pointer;
+  flex: none;
 }
 .ir-close-btn:hover { background: color-mix(in srgb, var(--c-ink) 8%, transparent); color: var(--c-ink); }
+.ir-dlg-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--c-line);
+  background: color-mix(in srgb, var(--c-ink) 2%, var(--c-surface));
+  flex: none;
+  max-width: 100%;
+  overflow-x: hidden;
+}
 .ir-dlg-body {
-  padding: 20px 22px;
+  padding: 18px 20px;
   overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
+  min-width: 0;
 }
 .ir-dlg-foot {
   display: flex;
@@ -391,7 +408,7 @@ dialog.ir-dlg::backdrop {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 14px 22px;
+  padding: 12px 20px;
   border-top: 1px solid var(--c-line);
   background: color-mix(in srgb, var(--c-ink) 2.5%, var(--c-surface));
   flex: none;
@@ -399,40 +416,31 @@ dialog.ir-dlg::backdrop {
 .ir-dlg-foot-r {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 /* Custom Device Type Combobox (with icons & search; fixed popover escapes overflow) */
-.ir-dt-wrap {
-  position: relative;
-  width: 100%;
-}
+.ir-dt-wrap { position: relative; width: 100%; min-width: 0; }
 .ir-dt-trigger {
   appearance: none;
   width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 13px;
+  gap: 10px;
+  padding: 9px 12px;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--c-ink) 16%, transparent);
   background: var(--c-recess);
   color: var(--c-ink);
   cursor: pointer;
   text-align: left;
-  transition: border-color 150ms ease, background-color 150ms ease;
+  transition: border-color 150ms ease;
 }
-.ir-dt-trigger:hover {
-  border-color: var(--c-accent);
-}
-.ir-dt-trigger-l {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-width: 0;
-}
+.ir-dt-trigger:hover { border-color: var(--c-accent); }
+.ir-dt-trigger-l { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
 .ir-dt-ic {
   width: 34px;
   height: 34px;
@@ -442,22 +450,29 @@ dialog.ir-dlg::backdrop {
   flex: none;
 }
 .ir-dt-ic ha-icon { --mdc-icon-size: 19px; }
+.ir-dt-text { min-width: 0; flex: 1 1 auto; }
 .ir-dt-name {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 19px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ir-dt-hint {
   font-size: 12px;
   line-height: 16px;
   color: var(--c-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ir-dt-popover {
   position: fixed;
   z-index: 9999;
   display: flex;
   flex-direction: column;
-  max-height: min(410px, 60vh);
+  max-height: min(410px, 60dvh);
   border-radius: 14px;
   background: var(--ha-dialog-surface-background, var(--c-surface));
   border: 1px solid color-mix(in srgb, var(--c-ink) 18%, transparent);
@@ -478,30 +493,19 @@ dialog.ir-dlg::backdrop {
   background: transparent;
   color: var(--c-ink);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   width: 100%;
   outline: none;
 }
-.ir-dt-list {
-  overflow-y: auto;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ir-dt-group {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--c-muted);
-  padding: 9px 10px 4px;
-}
+.ir-dt-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.ir-dt-group { font-size: 11.5px; font-weight: 600; color: var(--c-muted); padding: 9px 10px 4px; }
 .ir-dt-option {
   appearance: none;
   border: 0;
   background: transparent;
   color: var(--c-ink);
   width: 100%;
-  padding: 8px 10px;
+  padding: 9px 10px;
   border-radius: 10px;
   display: flex;
   align-items: center;
@@ -510,29 +514,201 @@ dialog.ir-dlg::backdrop {
   cursor: pointer;
   text-align: left;
 }
-.ir-dt-option:hover {
-  background: color-mix(in srgb, var(--c-ink) 7%, transparent);
-}
-.ir-dt-option[data-selected="true"] {
-  background: color-mix(in srgb, var(--c-accent) 13%, transparent);
-}
-.ir-dt-option-l {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.ir-dt-option-ic {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  flex: none;
-}
+.ir-dt-option:hover { background: color-mix(in srgb, var(--c-ink) 7%, transparent); }
+.ir-dt-option[data-selected="true"] { background: color-mix(in srgb, var(--c-accent) 13%, transparent); }
+.ir-dt-option-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ir-dt-option-ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; }
 .ir-dt-option-ic ha-icon { --mdc-icon-size: 18px; }
 .ir-dt-option-name { font-size: 13.5px; font-weight: 500; line-height: 18px; }
 .ir-dt-option-hint { font-size: 11.5px; line-height: 15px; color: var(--c-muted); }
+
+/* Faceted Filter Chips & IR Library Browser */
+.ir-lib-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ir-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  min-height: 42px;
+  border-radius: 11px;
+  background: var(--c-recess);
+  border: 1px solid color-mix(in srgb, var(--c-ink) 15%, transparent);
+}
+.ir-search-bar:focus-within {
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-accent) 22%, transparent);
+}
+.ir-search-bar ha-icon { --mdc-icon-size: 18px; color: var(--c-muted); }
+.ir-search-input {
+  border: 0;
+  background: transparent;
+  color: var(--c-ink);
+  font: inherit;
+  font-size: 14px;
+  width: 100%;
+  min-width: 0;
+  outline: none;
+  padding: 9px 0;
+}
+.ir-chip-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ir-chip-rail {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 2px 1px;
+}
+.ir-chip-rail::-webkit-scrollbar { display: none; }
+.ir-filter-chip {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--c-ink) 13%, transparent);
+  background: var(--c-recess);
+  color: var(--c-ink);
+  border-radius: 999px;
+  padding: 6px 11px;
+  min-height: 34px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.ir-filter-chip ha-icon { --mdc-icon-size: 15px; color: var(--c-muted); }
+.ir-filter-chip:hover { border-color: var(--c-accent); }
+.ir-filter-chip[data-active="true"] {
+  background: color-mix(in srgb, var(--c-accent) 16%, var(--c-surface));
+  border-color: var(--c-accent);
+  color: var(--c-ink);
+  font-weight: 600;
+}
+.ir-filter-chip[data-active="true"] ha-icon { color: var(--c-accent); }
+.ir-chip-cnt {
+  font-size: 11px;
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ir-lib-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--c-recess);
+  border: 1px solid color-mix(in srgb, var(--c-ink) 10%, transparent);
+  overflow: hidden;
+  min-width: 0;
+}
+.ir-lib-row {
+  appearance: none;
+  border: 0;
+  border-bottom: 1px solid var(--c-line);
+  background: transparent;
+  color: var(--c-ink);
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+  transition: background-color 130ms ease;
+}
+.ir-lib-row:last-child { border-bottom: 0; }
+.ir-lib-row:hover { background: color-mix(in srgb, var(--c-accent) 8%, transparent); }
+.ir-lib-row-l { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
+.ir-lib-row-text { min-width: 0; flex: 1 1 auto; }
+.ir-lib-model {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ir-lib-meta {
+  font-size: 12px;
+  color: var(--c-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ir-lib-row-r {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--c-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ir-lib-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--c-recess);
+  border: 1px solid color-mix(in srgb, var(--c-ink) 10%, transparent);
+  min-width: 0;
+}
+.ir-lib-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: 8px;
+}
+.ir-lib-key-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--c-surface);
+  border: 1px solid color-mix(in srgb, var(--c-ink) 10%, transparent);
+  min-width: 0;
+}
+.ir-lib-key-item[data-checked="true"] {
+  border-color: color-mix(in srgb, var(--c-accent) 44%, transparent);
+}
+.ir-lib-key-l {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  cursor: pointer;
+}
+.ir-lib-key-lbl {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* Visual / Smart Image Uploader */
 .ir-visual-box {
@@ -543,6 +719,7 @@ dialog.ir-dlg::backdrop {
   border-radius: 12px;
   background: var(--c-recess);
   border: 1px solid color-mix(in srgb, var(--c-ink) 9%, transparent);
+  min-width: 0;
 }
 .ir-upload-drop {
   display: flex;
@@ -556,6 +733,7 @@ dialog.ir-dlg::backdrop {
   background: color-mix(in srgb, var(--c-ink) 2%, transparent);
   text-align: center;
   cursor: pointer;
+  width: 100%;
   transition: border-color 150ms ease, background-color 150ms ease;
 }
 .ir-upload-drop:hover,
@@ -575,36 +753,32 @@ dialog.ir-dlg::backdrop {
   background: var(--c-surface);
   border: 1px solid var(--c-line);
 }
-.ir-img-thumb {
-  width: 44px;
-  height: 36px;
-  border-radius: 6px;
-  object-fit: cover;
-  background: var(--c-recess);
-  flex: none;
-}
+.ir-img-thumb { width: 44px; height: 36px; border-radius: 6px; object-fit: cover; background: var(--c-recess); flex: none; }
 
 /* Stepper */
 .ir-steps {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 22px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--c-line);
   background: color-mix(in srgb, var(--c-ink) 2%, var(--c-surface));
   overflow-x: auto;
+  scrollbar-width: none;
   flex: none;
 }
+.ir-steps::-webkit-scrollbar { display: none; }
 .ir-step {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 12px 5px 7px;
+  gap: 7px;
+  padding: 5px 11px 5px 7px;
   border-radius: 999px;
   font-size: 13px;
   font-weight: 500;
   color: var(--c-muted);
   white-space: nowrap;
+  flex: none;
 }
 .ir-step-num {
   width: 22px;
@@ -617,36 +791,17 @@ dialog.ir-dlg::backdrop {
   background: color-mix(in srgb, var(--c-ink) 10%, transparent);
   color: var(--c-muted);
 }
-.ir-step[data-state="active"] {
-  background: color-mix(in srgb, var(--c-accent) 14%, transparent);
-  color: var(--c-ink);
-}
-.ir-step[data-state="active"] .ir-step-num {
-  background: var(--c-accent);
-  color: var(--c-on-accent);
-}
+.ir-step[data-state="active"] { background: color-mix(in srgb, var(--c-accent) 14%, transparent); color: var(--c-ink); }
+.ir-step[data-state="active"] .ir-step-num { background: var(--c-accent); color: var(--c-on-accent); }
 .ir-step[data-state="done"] { color: var(--c-ok); }
 .ir-step[data-state="done"] .ir-step-num { background: var(--c-ok); color: #ffffff; }
-.ir-step-line { width: 18px; height: 1px; background: var(--c-line); flex: none; }
+.ir-step-line { width: 14px; height: 1px; background: var(--c-line); flex: none; }
 
 /* Form Controls */
-.ir-field-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.ir-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
+.ir-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ir-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .ir-field.full { grid-column: 1 / -1; }
-.ir-label {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--c-muted);
-}
+.ir-label { font-size: 12.5px; font-weight: 500; color: var(--c-muted); }
 .ir-input, .ir-select, .ir-textarea {
   font: inherit;
   font-size: 14px;
@@ -657,6 +812,7 @@ dialog.ir-dlg::backdrop {
   padding: 9px 12px;
   width: 100%;
   min-width: 0;
+  max-width: 100%;
 }
 .ir-input:focus, .ir-select:focus, .ir-textarea:focus {
   outline: none;
@@ -671,16 +827,11 @@ dialog.ir-dlg::backdrop {
 }
 
 /* Swatches */
-.ir-swatches {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
+.ir-swatches { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ir-swatch {
   appearance: none;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   border: 2px solid transparent;
   cursor: pointer;
@@ -688,46 +839,24 @@ dialog.ir-dlg::backdrop {
   transition: transform 120ms ease;
 }
 .ir-swatch:hover { transform: scale(1.08); }
-.ir-swatch[data-selected="true"] {
-  border-color: var(--c-ink);
-  box-shadow: 0 0 0 2px var(--c-surface) inset;
-}
+.ir-swatch[data-selected="true"] { border-color: var(--c-ink); box-shadow: 0 0 0 2px var(--c-surface) inset; }
 
-/* Wizard Step 1 & Step 2 & Step 3 layouts */
-.ir-step1-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.18fr) minmax(248px, 0.82fr);
-  gap: 20px;
-  align-items: start;
-}
-.ir-teach-layout {
-  display: grid;
-  grid-template-columns: minmax(250px, 0.88fr) minmax(0, 1.12fr);
-  gap: 20px;
-  align-items: start;
-}
-.ir-review-layout {
-  display: grid;
-  grid-template-columns: minmax(260px, 0.92fr) minmax(0, 1.08fr);
-  gap: 20px;
-  align-items: start;
-}
+/* Responsive Layouts */
+.ir-step1-layout { display: grid; grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr); gap: 20px; align-items: start; }
+.ir-teach-layout { display: grid; grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr); gap: 20px; align-items: start; }
+.ir-review-layout { display: grid; grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 20px; align-items: start; }
 .ir-teach-station, .ir-review-card {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 18px;
+  padding: 16px;
   border-radius: 14px;
   background: var(--c-recess);
   border: 1px solid color-mix(in srgb, var(--c-ink) 9%, transparent);
+  min-width: 0;
 }
-.ir-station-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.ir-station-btn-id { display: flex; align-items: center; gap: 11px; }
+.ir-station-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ir-station-btn-id { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .ir-station-ic {
   width: 42px;
   height: 42px;
@@ -736,9 +865,10 @@ dialog.ir-dlg::backdrop {
   place-items: center;
   background: var(--c-surface);
   color: var(--c-accent);
+  flex: none;
 }
 .ir-station-ic ha-icon { --mdc-icon-size: 22px; }
-.ir-station-title { font-size: 17px; font-weight: 600; }
+.ir-station-title { font-size: 16.5px; font-weight: 600; }
 .ir-station-sub { font-size: 13px; color: var(--c-muted); margin-top: 1px; }
 
 .ir-listen-box {
@@ -747,22 +877,22 @@ dialog.ir-dlg::backdrop {
   align-items: center;
   text-align: center;
   gap: 12px;
-  padding: 20px 16px;
+  padding: 18px 14px;
   border-radius: 12px;
   background: var(--c-surface);
   border: 1px solid color-mix(in srgb, var(--c-ink) 10%, transparent);
 }
 .ir-listen-ring {
   position: relative;
-  width: 64px;
-  height: 64px;
+  width: 60px;
+  height: 60px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   color: var(--c-accent);
   background: color-mix(in srgb, var(--c-accent) 14%, transparent);
 }
-.ir-listen-ring ha-icon { --mdc-icon-size: 28px; }
+.ir-listen-ring ha-icon { --mdc-icon-size: 26px; }
 .ir-listen-ring::after {
   content: '';
   position: absolute;
@@ -775,42 +905,20 @@ dialog.ir-dlg::backdrop {
   0% { transform: scale(1); opacity: 0.7; }
   100% { transform: scale(1.65); opacity: 0; }
 }
-.ir-listen-timer {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--c-accent);
-  font-variant-numeric: tabular-nums;
-}
+.ir-listen-timer { font-size: 13px; font-weight: 600; color: var(--c-accent); font-variant-numeric: tabular-nums; }
 
 .ir-captured-box {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 14px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--c-ok) 10%, var(--c-surface));
   border: 1px solid color-mix(in srgb, var(--c-ok) 32%, transparent);
 }
-.ir-captured-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.ir-row-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.ir-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13.5px;
-}
+.ir-captured-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ir-row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ir-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13.5px; flex-wrap: wrap; }
 .ir-error-banner {
   padding: 10px 13px;
   border-radius: 10px;
@@ -826,7 +934,7 @@ dialog.ir-dlg::backdrop {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 9px 12px;
+  padding: 10px 12px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--c-accent) 10%, var(--c-recess));
   border: 1px solid color-mix(in srgb, var(--c-accent) 28%, transparent);
@@ -842,15 +950,11 @@ dialog.ir-dlg::backdrop {
 }
 .ir-manual-layout {
   display: grid;
-  grid-template-columns: minmax(290px, 340px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 330px) minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
-.ir-manual-left {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
+.ir-manual-left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ir-manual-settings {
   display: flex;
   flex-direction: column;
@@ -859,18 +963,10 @@ dialog.ir-dlg::backdrop {
   border-radius: 12px;
   background: var(--c-recess);
   border: 1px solid color-mix(in srgb, var(--c-ink) 9%, transparent);
-}
-.ir-manual-right {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
   min-width: 0;
 }
-.ir-btn-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
+.ir-manual-right { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ir-btn-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .ir-btn-row {
   display: flex;
   flex-direction: column;
@@ -879,21 +975,23 @@ dialog.ir-dlg::backdrop {
   border-radius: 12px;
   background: var(--c-recess);
   border: 1px solid color-mix(in srgb, var(--c-ink) 10%, transparent);
+  min-width: 0;
 }
 .ir-btn-row[data-learning="true"] {
   border-color: var(--c-accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-accent) 20%, transparent);
 }
-.ir-btn-row-main {
+.ir-btn-row-head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
-.ir-order-col {
+.ir-btn-row-tools {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .ir-mini-btn {
   appearance: none;
@@ -901,8 +999,8 @@ dialog.ir-dlg::backdrop {
   background: var(--c-surface);
   color: var(--c-ink);
   border-radius: 8px;
-  height: 32px;
-  padding: 0 9px;
+  min-height: 34px;
+  padding: 0 10px;
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
@@ -911,13 +1009,12 @@ dialog.ir-dlg::backdrop {
   justify-content: center;
   gap: 5px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .ir-mini-btn ha-icon { --mdc-icon-size: 16px; }
 .ir-mini-btn:hover:not(:disabled) { border-color: var(--c-accent); }
 .ir-mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.ir-mini-btn.icon-only { width: 32px; padding: 0; }
-.ir-mini-btn.tiny { height: 22px; width: 24px; padding: 0; border-radius: 6px; }
-.ir-mini-btn.tiny ha-icon { --mdc-icon-size: 14px; }
+.ir-mini-btn.icon-only { width: 34px; padding: 0; }
 .ir-mini-btn.active {
   background: color-mix(in srgb, var(--c-accent) 16%, var(--c-surface));
   border-color: var(--c-accent);
@@ -927,14 +1024,15 @@ dialog.ir-dlg::backdrop {
 
 .ir-inline-input {
   font: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--c-ink);
   background: var(--c-surface);
   border: 1px solid color-mix(in srgb, var(--c-ink) 13%, transparent);
   border-radius: 8px;
-  padding: 6px 9px;
-  min-width: 90px;
-  flex: 1 1 110px;
+  padding: 7px 10px;
+  min-width: 0;
+  flex: 1 1 100px;
+  width: 100%;
 }
 .ir-inline-input:focus { outline: none; border-color: var(--c-accent); }
 
@@ -946,10 +1044,11 @@ dialog.ir-dlg::backdrop {
   border-radius: 9px;
   background: var(--c-surface);
   border: 1px solid var(--c-line);
+  min-width: 0;
 }
 .ir-icon-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
   gap: 5px;
   padding: 8px;
   border-radius: 9px;
@@ -961,8 +1060,8 @@ dialog.ir-dlg::backdrop {
   border: 1px solid transparent;
   background: transparent;
   color: var(--c-ink);
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 8px;
   display: grid;
   place-items: center;
@@ -984,22 +1083,65 @@ dialog.ir-dlg::backdrop {
   font-size: 12.5px;
   line-height: 18px;
   overflow-x: auto;
+  max-width: 100%;
   user-select: all;
   white-space: pre-wrap;
   word-break: break-all;
 }
 
-@container (max-width: 780px) {
-  .ir-starter, .ir-step1-layout, .ir-teach-layout, .ir-review-layout, .ir-manual-layout, .ir-manual-top {
-    grid-template-columns: 1fr;
-  }
-  .ir-field-grid { grid-template-columns: 1fr; }
+/* Library Settings Source Cards */
+.ir-src-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--c-recess);
+  border: 1px solid color-mix(in srgb, var(--c-ink) 10%, transparent);
 }
-@media (max-width: 780px) {
-  .ir-starter, .ir-step1-layout, .ir-teach-layout, .ir-review-layout, .ir-manual-layout, .ir-manual-top {
+.ir-src-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+/* Responsive Breakpoints: Tablet (<= 920px) & Phone (<= 680px) */
+@media (max-width: 920px) {
+  .ir-manual-layout { grid-template-columns: 1fr; }
+  .ir-manual-top { grid-template-columns: 1fr 1fr; }
+  .ir-manual-top > :first-child { grid-column: 1 / -1; }
+  .ir-step1-layout, .ir-teach-layout, .ir-review-layout, .ir-starter {
     grid-template-columns: 1fr;
   }
-  .ir-field-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 680px) {
+  dialog.ir-dlg,
+  dialog.ir-dlg.ir-dlg-manual,
+  dialog.ir-dlg.ir-dlg-sm {
+    width: 100%;
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border-radius: 0;
+    border: 0;
+  }
+  .ir-dlg-head {
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 14px 12px;
+  }
+  .ir-dlg-subbar {
+    padding: 8px 14px;
+  }
+  .ir-dlg-body {
+    padding: 14px 14px 20px;
+  }
+  .ir-dlg-foot {
+    padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .ir-dlg-foot-r { flex: 1 1 auto; justify-content: flex-end; }
+  .ir-manual-top, .ir-field-grid { grid-template-columns: 1fr; }
+  .ir-hide-xs { display: none !important; }
+}
+
+@container (max-width: 720px) {
+  .ir-starter { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ir-listen-ring::after { animation: none !important; }
@@ -1018,6 +1160,7 @@ class IrDashboardCard extends HTMLElement {
     this._presets = [];
     this._deviceTypes = [];
     this._accents = [];
+    this._libStatus = null;
     this._loading = true;
     this._loadError = '';
     this._filterStatus = 'all';
@@ -1030,7 +1173,9 @@ class IrDashboardCard extends HTMLElement {
     this._manual = null;
     this._quickTeach = null;
     this._sniffer = null;
+    this._libSettings = null;
     this._activePopover = null;
+    this._browseTimer = null;
   }
 
   setConfig() {}
@@ -1056,6 +1201,10 @@ class IrDashboardCard extends HTMLElement {
       try { this._unsub(); } catch { /* ignore */ }
       this._unsub = null;
     }
+  }
+
+  _isCompactViewport() {
+    return window.innerWidth <= 920;
   }
 
   async _bootstrap() {
@@ -1098,10 +1247,14 @@ class IrDashboardCard extends HTMLElement {
     this._loadError = '';
     this._renderMain();
     try {
-      const res = await this._hass.callWS({ type: 'rf_dashboard/ir/list' });
+      const [res, libStatus] = await Promise.all([
+        this._hass.callWS({ type: 'rf_dashboard/ir/list' }),
+        this._hass.callWS({ type: 'rf_dashboard/ir/library/status' }).catch(() => null),
+      ]);
       this._bridges = res?.bridges || [];
       this._remotes = res?.remotes || [];
       this._presets = res?.presets || [];
+      this._libStatus = libStatus;
       this._deviceTypes = (res?.device_types && res.device_types.length)
         ? res.device_types
         : (this._art?.DEVICE_TYPE_FALLBACK || []);
@@ -1158,6 +1311,12 @@ class IrDashboardCard extends HTMLElement {
         type: 'button',
         on: { click: () => this._openManual() },
       }, icon('mdi:tune-vertical'), 'Manual builder'),
+      h('button', {
+        class: 'ui-btn',
+        type: 'button',
+        title: 'IR code database & uploads',
+        on: { click: () => this._openLibrarySettings() },
+      }, icon('mdi:database-cog-outline'), 'IR library'),
     );
 
     this._bridgesBody = h('div', {});
@@ -1166,11 +1325,7 @@ class IrDashboardCard extends HTMLElement {
       h('header', { class: 'ui-module-head' },
         h('h2', { class: 'ui-module-title' }, icon('mdi:access-point'), 'IR bridges', this._bridgesCount),
         h('div', { class: 'ir-row-actions' },
-          h('button', {
-            class: 'ui-btn ui-btn-quiet',
-            type: 'button',
-            on: { click: () => this._refresh() },
-          }, icon('mdi:refresh'), 'Refresh'),
+          h('button', { class: 'ui-btn ui-btn-quiet', type: 'button', on: { click: () => this._refresh() } }, icon('mdi:refresh'), 'Refresh'),
         ),
       ),
       this._bridgesBody,
@@ -1193,6 +1348,7 @@ class IrDashboardCard extends HTMLElement {
     this._manualDlg = h('dialog', { class: 'ir-dlg ir-dlg-manual' });
     this._quickDlg = h('dialog', { class: 'ir-dlg ir-dlg-sm' });
     this._snifferDlg = h('dialog', { class: 'ir-dlg ir-dlg-sm' });
+    this._libDlg = h('dialog', { class: 'ir-dlg ir-dlg-sm' });
     this._yamlDlg = h('dialog', { class: 'ir-dlg ir-dlg-sm' });
 
     const onDlgClose = () => {
@@ -1203,6 +1359,7 @@ class IrDashboardCard extends HTMLElement {
     this._manualDlg.addEventListener('close', onDlgClose);
     this._quickDlg.addEventListener('close', onDlgClose);
     this._snifferDlg.addEventListener('close', onDlgClose);
+    this._libDlg.addEventListener('close', onDlgClose);
 
     const shell = h('div', { class: 'ui-shell' },
       this._verdict.el,
@@ -1211,7 +1368,7 @@ class IrDashboardCard extends HTMLElement {
       this._bridgesModule,
     );
 
-    root.append(shell, this._wizardDlg, this._manualDlg, this._quickDlg, this._snifferDlg, this._yamlDlg);
+    root.append(shell, this._wizardDlg, this._manualDlg, this._quickDlg, this._snifferDlg, this._libDlg, this._yamlDlg);
   }
 
   _defaultBridgeId() {
@@ -1224,9 +1381,7 @@ class IrDashboardCard extends HTMLElement {
   }
 
   // -------------------------------------------------------------------------
-  // Rich Searchable Device-Type Picker (with icons next to every name!)
-  // Uses a fixed-position popover inside the active <dialog> top-layer so it
-  // never clips inside scrollable dialog containers.
+  // Rich Searchable Device-Type Picker (with icons next to every name)
   // -------------------------------------------------------------------------
 
   _closeDeviceTypePopover() {
@@ -1251,7 +1406,7 @@ class IrDashboardCard extends HTMLElement {
           class: 'ir-dt-ic',
           style: { color: current.accent, background: `color-mix(in srgb, ${current.accent} 16%, transparent)` },
         }, icon(current.icon)),
-        h('span', {},
+        h('span', { class: 'ir-dt-text' },
           h('div', { class: 'ir-dt-name', text: current.name }),
           h('div', { class: 'ir-dt-hint', text: current.hint }),
         ),
@@ -1276,15 +1431,15 @@ class IrDashboardCard extends HTMLElement {
     const { h, clear, icon } = this._ui;
     const rect = trigger.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom - 16;
-    const popWidth = Math.max(rect.width, 300);
+    const popWidth = Math.min(Math.max(rect.width, 280), window.innerWidth - 20);
 
     const pop = h('div', {
       class: 'ir-dt-popover',
       attrs: { role: 'listbox', 'aria-label': 'Device type' },
       style: {
-        left: `${Math.max(12, Math.min(rect.left, window.innerWidth - popWidth - 12))}px`,
-        width: `${Math.min(popWidth, window.innerWidth - 24)}px`,
-        top: spaceBelow >= 220 ? `${rect.bottom + 6}px` : `${Math.max(12, rect.top - Math.min(390, rect.top - 12))}px`,
+        left: `${Math.max(10, Math.min(rect.left, window.innerWidth - popWidth - 10))}px`,
+        width: `${popWidth}px`,
+        top: spaceBelow >= 210 ? `${rect.bottom + 6}px` : `${Math.max(10, rect.top - Math.min(370, rect.top - 10))}px`,
       },
     });
 
@@ -1350,10 +1505,7 @@ class IrDashboardCard extends HTMLElement {
       }
     };
 
-    pop.append(
-      h('div', { class: 'ir-dt-search-wrap' }, icon('mdi:magnify'), searchInput),
-      listEl,
-    );
+    pop.append(h('div', { class: 'ir-dt-search-wrap' }, icon('mdi:magnify'), searchInput), listEl);
     renderOptions('');
 
     const onOutside = (e) => {
@@ -1373,7 +1525,7 @@ class IrDashboardCard extends HTMLElement {
 
     trigger.setAttribute('aria-expanded', 'true');
     dialogEl.append(pop);
-    searchInput.focus();
+    if (!this._isCompactViewport()) searchInput.focus();
 
     this._activePopover = {
       el: pop,
@@ -1387,7 +1539,7 @@ class IrDashboardCard extends HTMLElement {
   }
 
   // -------------------------------------------------------------------------
-  // Shared Visual / Smart Image Appearance Control (used in Wizard & Manual)
+  // Shared Visual / Smart Image Appearance Control
   // -------------------------------------------------------------------------
 
   _buildAppearanceControl(draft, onChange, onError) {
@@ -1395,8 +1547,8 @@ class IrDashboardCard extends HTMLElement {
     const mode = draft.visual_mode || 'svg';
 
     const modeSeg = createSegmented('Card visual', [
-      ['svg', 'Illustration'],
-      ['image', 'Custom photo'],
+      ['svg', 'SVG art'],
+      ['image', 'Photo'],
       ['none', 'None'],
     ], mode, (nextMode) => {
       draft.visual_mode = nextMode;
@@ -1430,7 +1582,7 @@ class IrDashboardCard extends HTMLElement {
           draft.custom_image = processed.dataUrl;
           draft.visual_mode = 'image';
           draft.image_fit = processed.suggestedFit;
-          draft._imgMeta = `${processed.width} × ${processed.height} · ${fmtKb(processed.bytes)}`;
+          draft._imgMeta = `${processed.width} × ${processed.height}, ${fmtKb(processed.bytes)}`;
           toast(this, `Optimized image (${draft._imgMeta})`);
           onChange();
         } catch (err) {
@@ -1463,21 +1615,11 @@ class IrDashboardCard extends HTMLElement {
               h('button', {
                 class: 'ir-mini-btn danger',
                 type: 'button',
-                on: {
-                  click: () => {
-                    draft.custom_image = '';
-                    draft.visual_mode = 'svg';
-                    delete draft._imgMeta;
-                    onChange();
-                  },
-                },
+                on: { click: () => { draft.custom_image = ''; draft.visual_mode = 'svg'; delete draft._imgMeta; onChange(); } },
               }, icon('mdi:delete-outline')),
             ),
           ),
-          h('div', { class: 'ir-toggle-row' },
-            h('span', { class: 'ui-meta', text: 'Framing' }),
-            fitSeg.el,
-          ),
+          h('div', { class: 'ir-toggle-row' }, h('span', { class: 'ui-meta', text: 'Framing' }), fitSeg.el),
         );
       } else {
         const drop = h('button', {
@@ -1507,6 +1649,603 @@ class IrDashboardCard extends HTMLElement {
   }
 
   // -------------------------------------------------------------------------
+  // Faceted IR Code Library Browser Component (used inside Manual Builder)
+  // -------------------------------------------------------------------------
+
+  async _queryLibraryBrowser(state, renderFn) {
+    if (!this._hass) return;
+    state.loading = true;
+    state.error = '';
+    renderFn();
+    try {
+      const res = await this._hass.callWS({
+        type: 'rf_dashboard/ir/library/browse',
+        device_type: state.deviceType === 'all' ? null : state.deviceType,
+        brand: state.brand === 'all' ? null : state.brand,
+        query: state.query || null,
+        source: state.source === 'all' ? null : state.source,
+        limit: 40,
+        offset: 0,
+      });
+      state.result = res;
+      state.loading = false;
+    } catch (err) {
+      state.loading = false;
+      state.error = err?.message || 'Could not search IR library.';
+    }
+    renderFn();
+  }
+
+  async _openLibraryDeviceDetail(state, deviceId, renderFn) {
+    state.detailLoading = true;
+    state.error = '';
+    renderFn();
+    try {
+      const res = await this._hass.callWS({ type: 'rf_dashboard/ir/library/device', device_id: deviceId });
+      const dev = res?.device || null;
+      state.selectedDevice = dev;
+      state.checkedIds = new Set((dev?.buttons || []).map((b) => b.id));
+      state.detailLoading = false;
+    } catch (err) {
+      state.detailLoading = false;
+      state.error = err?.message || 'Could not load remote codes.';
+    }
+    renderFn();
+  }
+
+  _renderLibraryBrowser(libState, bridge, { onImport, onStateChange }) {
+    const { h, icon, toast } = this._ui;
+    const panel = h('div', { class: 'ir-lib-panel' });
+
+    if (libState.error) {
+      panel.append(h('div', { class: 'ir-error-banner', text: libState.error }));
+    }
+
+    // If local database isn't synced yet, offer a crisp one-click install right here!
+    if (this._libStatus && !this._libStatus.installed) {
+      panel.append(
+        h('div', { class: 'ir-listen-box' },
+          icon('mdi:database-arrow-down-outline'),
+          h('div', { style: { 'font-weight': '600', 'font-size': '15px' }, text: 'Local IR code library is not installed yet' }),
+          h('p', {
+            class: 'ui-sub',
+            text: 'Download Flipper-IRDB and SmartIR (~9,000+ remotes) onto your Home Assistant server once. After that, browsing is instant and updates run automatically.',
+          }),
+          h('button', {
+            class: 'ui-btn ui-btn-primary',
+            type: 'button',
+            disabled: libState.syncing,
+            on: {
+              click: async () => {
+                libState.syncing = true;
+                onStateChange();
+                try {
+                  this._libStatus = await this._hass.callWS({ type: 'rf_dashboard/ir/library/sync', force: false });
+                  toast(this, `Installed ${fmtCount(this._libStatus.total_devices)} IR remotes locally`);
+                  await this._queryLibraryBrowser(libState, onStateChange);
+                } catch (err) {
+                  libState.error = err?.message || 'Library download failed.';
+                }
+                libState.syncing = false;
+                onStateChange();
+              },
+            },
+          }, icon('mdi:download'), libState.syncing ? 'Downloading IR database…' : 'Install IR code library'),
+        ),
+      );
+      return panel;
+    }
+
+    // Detail view for a selected remote model (Test live before importing!)
+    if (libState.selectedDevice) {
+      const dev = libState.selectedDevice;
+      const dt = this._deviceTypeById(dev.device_type);
+      const checkedCount = libState.checkedIds?.size || 0;
+
+      const btnGrid = h('div', { class: 'ir-lib-btn-grid' });
+      for (const b of dev.buttons || []) {
+        const isChecked = libState.checkedIds.has(b.id);
+        const cb = h('input', {
+          type: 'checkbox',
+          checked: isChecked,
+          on: {
+            change: (ev) => {
+              if (ev.target.checked) libState.checkedIds.add(b.id);
+              else libState.checkedIds.delete(b.id);
+              onStateChange();
+            },
+          },
+        });
+        btnGrid.append(
+          h('div', { class: 'ir-lib-key-item', dataset: { checked: String(isChecked) } },
+            h('label', { class: 'ir-lib-key-l' },
+              cb,
+              icon(b.icon || 'mdi:gesture-tap-button'),
+              h('span', { class: 'ir-lib-key-lbl', text: b.label, title: `${b.label} (${b.protocol})` }),
+            ),
+            h('button', {
+              class: 'ir-mini-btn',
+              type: 'button',
+              disabled: !bridge?.online,
+              title: bridge?.online ? `Test ${b.label} on ${bridge.name}` : 'IR bridge offline',
+              on: {
+                click: async () => {
+                  try {
+                    await this._hass.callWS({
+                      type: 'rf_dashboard/ir/send',
+                      bridge_id: bridge.bridge_id,
+                      signal: b.signal,
+                    });
+                    toast(this, `Tested ${b.label} via ${bridge.name}`);
+                  } catch (err) {
+                    libState.error = err?.message || `Could not test ${b.label}`;
+                    onStateChange();
+                  }
+                },
+              },
+            }, icon('mdi:send'), 'Test'),
+          ),
+        );
+      }
+
+      panel.append(
+        h('div', { class: 'ir-lib-detail' },
+          h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
+            h('button', {
+              class: 'ir-mini-btn',
+              type: 'button',
+              on: { click: () => { libState.selectedDevice = null; onStateChange(); } },
+            }, icon('mdi:arrow-left'), 'Back to results'),
+            h('span', { class: 'ir-pill muted', text: SOURCE_LABELS[dev.source] || dev.source }),
+          ),
+          h('div', { style: { display: 'flex', 'align-items': 'center', gap: '10px' } },
+            h('span', {
+              class: 'ir-dt-ic',
+              style: { color: dt.accent, background: `color-mix(in srgb, ${dt.accent} 16%, transparent)` },
+            }, icon(dt.icon)),
+            h('div', { style: { 'min-width': '0' } },
+              h('div', { style: { 'font-size': '15.5px', 'font-weight': '600' }, text: `${dev.brand} ${dev.model}` }),
+              h('div', { class: 'ui-meta', text: `${dev.buttons.length} buttons — test any button live before importing` }),
+            ),
+          ),
+          h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
+            h('div', { class: 'ir-row-actions' },
+              h('button', {
+                class: 'ir-mini-btn',
+                type: 'button',
+                on: { click: () => { libState.checkedIds = new Set(dev.buttons.map((b) => b.id)); onStateChange(); } },
+              }, 'Select all'),
+              h('button', {
+                class: 'ir-mini-btn',
+                type: 'button',
+                on: { click: () => { libState.checkedIds = new Set(); onStateChange(); } },
+              }, 'Clear'),
+            ),
+            h('span', { class: 'ui-meta', text: `${checkedCount} selected` }),
+          ),
+          btnGrid,
+          h('div', { class: 'ir-row-actions', style: { 'justify-content': 'flex-end' } },
+            h('button', {
+              class: 'ui-btn',
+              type: 'button',
+              disabled: checkedCount === 0,
+              on: {
+                click: () => onImport(dev, dev.buttons.filter((b) => libState.checkedIds.has(b.id)), 'append'),
+              },
+            }, 'Append to buttons'),
+            h('button', {
+              class: 'ui-btn ui-btn-primary',
+              type: 'button',
+              disabled: checkedCount === 0,
+              on: {
+                click: () => onImport(dev, dev.buttons.filter((b) => libState.checkedIds.has(b.id)), 'replace'),
+              },
+            }, icon('mdi:download'), `Import ${checkedCount} button${checkedCount === 1 ? '' : 's'}`),
+          ),
+        ),
+      );
+      return panel;
+    }
+
+    // Search Bar + Source Filter
+    const searchInput = h('input', {
+      class: 'ir-search-input',
+      type: 'search',
+      value: libState.query || '',
+      placeholder: 'Search brand or model (e.g. Dreo, Samsung, LG, Sony)…',
+      on: {
+        input: (ev) => {
+          libState.query = ev.target.value;
+          clearTimeout(this._browseTimer);
+          this._browseTimer = setTimeout(() => this._queryLibraryBrowser(libState, onStateChange), 180);
+        },
+      },
+    });
+    const searchBar = h('div', { class: 'ir-search-bar' },
+      icon('mdi:magnify'),
+      searchInput,
+      libState.query
+        ? h('button', {
+            class: 'ir-close-btn',
+            type: 'button',
+            style: { width: '28px', height: '28px' },
+            on: { click: () => { libState.query = ''; this._queryLibraryBrowser(libState, onStateChange); } },
+          }, icon('mdi:close'))
+        : null,
+    );
+    panel.append(searchBar);
+
+    const res = libState.result;
+
+    // Device Type Filter Chips
+    const dtChips = h('div', { class: 'ir-chip-rail', attrs: { role: 'group', 'aria-label': 'Filter by device type' } });
+    dtChips.append(
+      h('button', {
+        type: 'button',
+        class: 'ir-filter-chip',
+        dataset: { active: String(libState.deviceType === 'all') },
+        on: {
+          click: () => {
+            libState.deviceType = 'all';
+            libState.brand = 'all';
+            this._queryLibraryBrowser(libState, onStateChange);
+          },
+        },
+      }, 'All types'),
+    );
+    for (const row of (res?.device_types || [])) {
+      const dt = this._deviceTypeById(row.id);
+      dtChips.append(
+        h('button', {
+          type: 'button',
+          class: 'ir-filter-chip',
+          dataset: { active: String(libState.deviceType === row.id) },
+          on: {
+            click: () => {
+              libState.deviceType = libState.deviceType === row.id ? 'all' : row.id;
+              libState.brand = 'all';
+              this._queryLibraryBrowser(libState, onStateChange);
+            },
+          },
+        }, icon(dt.icon), dt.name.split('/')[0].trim(), h('span', { class: 'ir-chip-cnt', text: fmtCount(row.count) })),
+      );
+    }
+    panel.append(h('div', { class: 'ir-chip-section' }, h('span', { class: 'ir-label', text: 'Category' }), dtChips));
+
+    // Brand Filter Chips
+    if ((res?.brands || []).length > 0) {
+      const brandChips = h('div', { class: 'ir-chip-rail', attrs: { role: 'group', 'aria-label': 'Filter by brand' } });
+      brandChips.append(
+        h('button', {
+          type: 'button',
+          class: 'ir-filter-chip',
+          dataset: { active: String(libState.brand === 'all') },
+          on: { click: () => { libState.brand = 'all'; this._queryLibraryBrowser(libState, onStateChange); } },
+        }, 'All brands'),
+      );
+      for (const bRow of res.brands) {
+        brandChips.append(
+          h('button', {
+            type: 'button',
+            class: 'ir-filter-chip',
+            dataset: { active: String(libState.brand.toLowerCase() === bRow.brand.toLowerCase()) },
+            on: {
+              click: () => {
+                libState.brand = libState.brand.toLowerCase() === bRow.brand.toLowerCase() ? 'all' : bRow.brand;
+                this._queryLibraryBrowser(libState, onStateChange);
+              },
+            },
+          }, bRow.brand, h('span', { class: 'ir-chip-cnt', text: fmtCount(bRow.count) })),
+        );
+      }
+      panel.append(h('div', { class: 'ir-chip-section' }, h('span', { class: 'ir-label', text: 'Brand' }), brandChips));
+    }
+
+    // Results summary + list
+    if (libState.loading || libState.detailLoading) {
+      panel.append(h('p', { class: 'ui-empty', text: libState.detailLoading ? 'Loading IR codes…' : 'Searching local IR library…' }));
+    } else if (!res || (res.items || []).length === 0) {
+      panel.append(h('p', { class: 'ui-empty', text: 'No matching remotes in your local IR library. Try clearing a filter or uploading a custom .ir file in IR library settings.' }));
+    } else {
+      panel.append(
+        h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
+          h('span', { class: 'ui-meta', text: `Showing ${res.items.length} of ${fmtCount(res.total)} matching remotes` }),
+          h('button', {
+            class: 'ir-mini-btn',
+            type: 'button',
+            on: { click: () => this._openLibrarySettings() },
+          }, icon('mdi:database-cog-outline'), 'Manage / upload'),
+        ),
+      );
+      const list = h('div', { class: 'ir-lib-list' });
+      for (const item of res.items) {
+        const dt = this._deviceTypeById(item.device_type);
+        list.append(
+          h('button', {
+            type: 'button',
+            class: 'ir-lib-row',
+            on: { click: () => this._openLibraryDeviceDetail(libState, item.id, onStateChange) },
+          },
+            h('span', { class: 'ir-lib-row-l' },
+              h('span', {
+                class: 'ir-dt-option-ic',
+                style: { color: dt.accent, background: `color-mix(in srgb, ${dt.accent} 16%, transparent)` },
+              }, icon(dt.icon)),
+              h('span', { class: 'ir-lib-row-text' },
+                h('div', { class: 'ir-lib-model', text: `${item.brand} ${item.model}` }),
+                h('div', { class: 'ir-lib-meta' },
+                  h('span', { text: dt.name.split('/')[0].trim() }),
+                  h('span', { text: SOURCE_LABELS[item.source] || item.source }),
+                ),
+              ),
+            ),
+            h('span', { class: 'ir-lib-row-r' },
+              h('span', { text: `${item.button_count} keys` }),
+              icon('mdi:chevron-right'),
+            ),
+          ),
+        );
+      }
+      panel.append(list);
+    }
+
+    return panel;
+  }
+
+  // -------------------------------------------------------------------------
+  // IR Library Settings & Custom Code Upload Modal
+  // -------------------------------------------------------------------------
+
+  async _openLibrarySettings() {
+    this._libSettings = {
+      loading: true,
+      syncing: false,
+      error: '',
+      uploadBrand: '',
+      uploadModel: '',
+      uploadDeviceType: 'custom',
+      uploadFilename: '',
+      uploadText: '',
+      uploading: false,
+    };
+    this._renderLibrarySettings();
+    if (!this._libDlg.open) this._libDlg.showModal();
+    try {
+      this._libStatus = await this._hass.callWS({ type: 'rf_dashboard/ir/library/status' });
+    } catch (err) {
+      this._libSettings.error = err?.message || 'Could not load IR library status.';
+    }
+    this._libSettings.loading = false;
+    this._renderLibrarySettings();
+  }
+
+  _renderLibrarySettings() {
+    const ls = this._libSettings;
+    if (!ls || !this._ui) return;
+    const { h, clear, icon, chip, createSegmented, toast } = this._ui;
+    const dlg = this._libDlg;
+    this._closeDeviceTypePopover();
+    clear(dlg);
+
+    const status = this._libStatus;
+
+    dlg.append(
+      h('div', { class: 'ir-dlg-head' },
+        h('div', { class: 'ir-dlg-head-l' }, icon('mdi:database-cog-outline'), h('h2', { class: 'ir-dlg-title', text: 'IR code library' })),
+        h('button', { class: 'ir-close-btn', type: 'button', on: { click: () => dlg.close() } }, icon('mdi:close')),
+      ),
+    );
+
+    const body = h('div', { class: 'ir-dlg-body' });
+    if (ls.error) body.append(h('div', { class: 'ir-error-banner', text: ls.error }));
+
+    if (ls.loading && !status) {
+      body.append(h('p', { class: 'ui-empty', text: 'Checking local IR code database…' }));
+    } else {
+      const totalDev = status?.total_devices || 0;
+      const totalBtn = status?.total_buttons || 0;
+
+      // Summary + Check Updates
+      body.append(
+        h('div', { class: 'ir-src-card' },
+          h('div', { class: 'ir-src-top' },
+            h('div', {},
+              h('div', { style: { 'font-size': '15px', 'font-weight': '600' }, text: totalDev ? `${fmtCount(totalDev)} remotes stored locally` : 'No IR library installed yet' }),
+              h('div', { class: 'ui-meta', text: totalDev ? `${fmtCount(totalBtn)} IR button codes ready for offline search & import` : 'Install Flipper-IRDB + SmartIR once onto your Home Assistant server.' }),
+            ),
+            h('button', {
+              class: 'ui-btn ui-btn-primary',
+              type: 'button',
+              disabled: ls.syncing,
+              on: {
+                click: async () => {
+                  ls.syncing = true;
+                  ls.error = '';
+                  this._renderLibrarySettings();
+                  try {
+                    this._libStatus = await this._hass.callWS({ type: 'rf_dashboard/ir/library/sync', force: false });
+                    const updated = (this._libStatus.sync_results || []).some((r) => r.updated);
+                    toast(this, updated
+                      ? `Updated IR library (${fmtCount(this._libStatus.total_devices)} remotes)`
+                      : 'IR code library is already up to date');
+                    this._renderMain();
+                  } catch (err) {
+                    ls.error = err?.message || 'Update check failed.';
+                  }
+                  ls.syncing = false;
+                  this._renderLibrarySettings();
+                },
+              },
+            }, icon('mdi:refresh'), ls.syncing ? 'Checking…' : (totalDev ? 'Check for updates' : 'Install now')),
+          ),
+          h('div', { class: 'ir-toggle-row' },
+            h('span', { class: 'ui-sub', text: 'Automatic update check' }),
+            createSegmented('Auto update schedule', [
+              ['daily', 'Daily'],
+              ['weekly', 'Weekly'],
+              ['manual', 'Manual'],
+            ], status?.auto_update || 'weekly', async (val) => {
+              try {
+                await this._hass.callWS({ type: 'rf_dashboard/ir/library/settings', auto_update: val });
+                if (this._libStatus) this._libStatus.auto_update = val;
+                toast(this, `Auto-update set to ${val}`);
+              } catch (err) {
+                ls.error = err?.message || 'Could not update schedule.';
+                this._renderLibrarySettings();
+              }
+            }).el,
+          ),
+        ),
+      );
+
+      // Upstream Repositories
+      for (const src of status?.sources || []) {
+        const lvl = src.status === 'error' ? 'down' : (src.device_count > 0 ? 'ok' : 'unknown');
+        const word = src.status === 'error' ? 'Error' : (src.device_count > 0 ? `${fmtCount(src.device_count)} remotes` : 'Not installed');
+        body.append(
+          h('div', { class: 'ir-src-card' },
+            h('div', { class: 'ir-src-top' },
+              h('div', {},
+                h('div', { style: { 'font-weight': '600', 'font-size': '14px' }, text: src.name }),
+                h('div', { class: 'ui-meta', text: src.repo }),
+              ),
+              chip(lvl, word),
+            ),
+            h('div', { class: 'ui-meta', text: src.description }),
+            h('div', { class: 'ui-meta', text: `Last checked: ${fmtShortDate(src.last_checked)}${src.commit_sha ? ` · ${src.commit_sha}` : ''}` }),
+            src.error ? h('div', { class: 'ir-error-banner', text: src.error }) : null,
+          ),
+        );
+      }
+
+      // Upload Custom IR Codes
+      const fileInput = h('input', {
+        type: 'file',
+        accept: '.ir,.json,.txt',
+        hidden: true,
+        on: {
+          change: async (ev) => {
+            const file = ev.target.files?.[0];
+            if (!file) return;
+            ls.uploadFilename = file.name;
+            ls.uploadText = await file.text();
+            if (!ls.uploadModel) ls.uploadModel = file.name.replace(/\.(ir|json|txt)$/i, '').replace(/[_-]+/g, ' ');
+            fileInput.value = '';
+            this._renderLibrarySettings();
+          },
+        },
+      });
+
+      const dtPick = this._createDeviceTypePicker(dlg, ls.uploadDeviceType, (dt) => {
+        ls.uploadDeviceType = dt.id;
+        this._renderLibrarySettings();
+      });
+
+      body.append(
+        h('div', { class: 'ir-src-card' },
+          h('div', { style: { 'font-weight': '600', 'font-size': '14.5px' }, text: 'Upload custom IR codes' }),
+          h('p', { class: 'ui-meta', text: 'Import a Flipper Zero (.ir), SmartIR (.json), or RF Dashboard remote file into your local library.' }),
+          fileInput,
+          h('button', { class: 'ir-upload-drop', type: 'button', on: { click: () => fileInput.click() } },
+            icon('mdi:file-upload-outline'),
+            h('div', { style: { 'font-size': '13.5px', 'font-weight': '600' }, text: ls.uploadFilename ? `Loaded ${ls.uploadFilename}` : 'Choose .ir or .json file' }),
+            h('div', { class: 'ui-meta', text: 'Saved permanently on Home Assistant — preserved across library updates' }),
+          ),
+          h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Device type' }), dtPick),
+          h('div', { class: 'ir-field-grid' },
+            h('div', { class: 'ir-field' },
+              h('label', { class: 'ir-label', text: 'Brand' }),
+              h('input', { class: 'ir-input', type: 'text', value: ls.uploadBrand, placeholder: 'e.g. Dreo', on: { input: (ev) => { ls.uploadBrand = ev.target.value; } } }),
+            ),
+            h('div', { class: 'ir-field' },
+              h('label', { class: 'ir-label', text: 'Model' }),
+              h('input', { class: 'ir-input', type: 'text', value: ls.uploadModel, placeholder: 'e.g. Oil Heater OH310', on: { input: (ev) => { ls.uploadModel = ev.target.value; } } }),
+            ),
+          ),
+          h('div', { class: 'ir-field' },
+            h('label', { class: 'ir-label', text: 'Or paste Flipper .ir / SmartIR JSON content' }),
+            h('textarea', {
+              class: 'ir-textarea',
+              rows: 3,
+              value: ls.uploadText,
+              placeholder: 'Filetype: IR signals file\nVersion: 1\nname: Power\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: 08 00 00 00',
+              on: { input: (ev) => { ls.uploadText = ev.target.value; } },
+            }),
+          ),
+          h('div', { class: 'ir-row-actions', style: { 'justify-content': 'flex-end' } },
+            h('button', {
+              class: 'ui-btn ui-btn-primary',
+              type: 'button',
+              disabled: ls.uploading || !ls.uploadText.trim(),
+              on: {
+                click: async () => {
+                  ls.uploading = true;
+                  ls.error = '';
+                  this._renderLibrarySettings();
+                  try {
+                    const res = await this._hass.callWS({
+                      type: 'rf_dashboard/ir/library/upload',
+                      brand: ls.uploadBrand,
+                      model: ls.uploadModel,
+                      device_type: ls.uploadDeviceType,
+                      filename: ls.uploadFilename || 'custom.ir',
+                      content: ls.uploadText,
+                    });
+                    toast(this, `Added ${res.device.brand} ${res.device.model} (${res.device.button_count} buttons)`);
+                    ls.uploadBrand = '';
+                    ls.uploadModel = '';
+                    ls.uploadFilename = '';
+                    ls.uploadText = '';
+                    this._libStatus = await this._hass.callWS({ type: 'rf_dashboard/ir/library/status' });
+                  } catch (err) {
+                    ls.error = err?.message || 'Could not parse uploaded IR file.';
+                  }
+                  ls.uploading = false;
+                  this._renderLibrarySettings();
+                },
+              },
+            }, icon('mdi:upload'), ls.uploading ? 'Saving…' : 'Save to library'),
+          ),
+        ),
+      );
+
+      // List of custom uploaded entries
+      if ((status?.custom_devices || []).length > 0) {
+        const custList = h('div', { class: 'ir-lib-list' });
+        for (const c of status.custom_devices) {
+          custList.append(
+            h('div', { class: 'ir-lib-row', style: { cursor: 'default' } },
+              h('div', { class: 'ir-lib-row-text' },
+                h('div', { class: 'ir-lib-model', text: `${c.brand} ${c.model}` }),
+                h('div', { class: 'ir-lib-meta', text: `${c.button_count} buttons` }),
+              ),
+              h('button', {
+                class: 'ir-mini-btn icon-only danger',
+                type: 'button',
+                title: 'Delete custom entry',
+                on: {
+                  click: async () => {
+                    await this._hass.callWS({ type: 'rf_dashboard/ir/library/delete_custom', device_id: c.id });
+                    this._libStatus = await this._hass.callWS({ type: 'rf_dashboard/ir/library/status' });
+                    this._renderLibrarySettings();
+                  },
+                },
+              }, icon('mdi:delete-outline')),
+            ),
+          );
+        }
+        body.append(h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Your uploaded IR profiles' }), custList));
+      }
+    }
+
+    const foot = h('div', { class: 'ir-dlg-foot' },
+      h('span', { class: 'ui-meta', text: 'Stored locally in /config/rf_dashboard_irdb' }),
+      h('button', { class: 'ui-btn', type: 'button', on: { click: () => dlg.close() } }, 'Done'),
+    );
+    dlg.append(body, foot);
+  }
+
+  // -------------------------------------------------------------------------
   // Main Dashboard Rendering
   // -------------------------------------------------------------------------
 
@@ -1525,6 +2264,7 @@ class IrDashboardCard extends HTMLElement {
     const onlineBridges = this._bridges.filter((b) => b.online);
     const deployedRemotes = this._remotes.filter((r) => r.deployed !== false);
     const draftRemotes = this._remotes.filter((r) => r.deployed === false);
+    const libCount = this._libStatus?.total_devices || 0;
 
     if (this._loading) {
       this._verdict.set({ level: 'unknown', title: 'Checking IR bridges…', body: 'Discovering Zigbee, native infrared, and remote bridges.' });
@@ -1546,16 +2286,12 @@ class IrDashboardCard extends HTMLElement {
       const bWord = `${onlineBridges.length} of ${this._bridges.length} bridge${this._bridges.length === 1 ? '' : 's'} online`;
       const rWord = deployedRemotes.length
         ? `${deployedRemotes.length} virtual remote${deployedRemotes.length === 1 ? '' : 's'} deployed`
-        : 'ready to teach your first remote';
-      const first = onlineBridges[0];
-      const tel = first.telemetry || {};
-      const sensorNote = tel.temperature !== undefined
-        ? `, ${first.name} at ${Math.round(Number(tel.temperature) * 10) / 10}${tel.temperature_unit || ''}${tel.humidity !== undefined ? ` and ${Math.round(Number(tel.humidity))}%` : ''}`
-        : '';
+        : 'ready to teach or import your first remote';
+      const libWord = libCount ? `, ${fmtCount(libCount)} IR library remotes cached locally` : '';
       this._verdict.set({
         level: onlineBridges.length < this._bridges.length ? 'watch' : 'ok',
         title: onlineBridges.length < this._bridges.length ? 'Some IR bridges offline' : 'IR ready',
-        body: `${bWord}, ${rWord}${sensorNote}.`,
+        body: `${bWord}, ${rWord}${libWord}.`,
       });
     }
 
@@ -1605,18 +2341,9 @@ class IrDashboardCard extends HTMLElement {
             h('span', { class: 'ui-meta', text: `${remoteCount} remote${remoteCount === 1 ? '' : 's'} assigned` }),
             h('div', { class: 'ir-row-actions' },
               b.capabilities?.can_learn
-                ? h('button', {
-                    class: 'ir-mini-btn',
-                    type: 'button',
-                    disabled: !b.online,
-                    on: { click: () => this._openSniffer(b) },
-                  }, icon('mdi:radar'), 'Test learn')
+                ? h('button', { class: 'ir-mini-btn', type: 'button', disabled: !b.online, on: { click: () => this._openSniffer(b) } }, icon('mdi:radar'), 'Test learn')
                 : null,
-              h('button', {
-                class: 'ir-mini-btn active',
-                type: 'button',
-                on: { click: () => this._openWizard({ bridgeId: b.bridge_id }) },
-              }, icon('mdi:plus'), 'Add device'),
+              h('button', { class: 'ir-mini-btn active', type: 'button', on: { click: () => this._openWizard({ bridgeId: b.bridge_id }) } }, icon('mdi:plus'), 'Add device'),
             ),
           ),
         ));
@@ -1635,18 +2362,12 @@ class IrDashboardCard extends HTMLElement {
           ['all', `All (${this._remotes.length})`],
           ['deployed', `Deployed (${deployedRemotes.length})`],
           ['drafts', `Drafts (${draftRemotes.length})`],
-        ], this._filterStatus, (id) => {
-          this._filterStatus = id;
-          this._renderMain();
-        });
+        ], this._filterStatus, (id) => { this._filterStatus = id; this._renderMain(); });
         this._remotesFilterHost.append(seg.el);
       }
       if (this._bridges.length > 1) {
         const bOpts = [['all', 'All bridges'], ...this._bridges.map((b) => [b.bridge_id, b.area || b.name])];
-        const bSeg = createSegmented('Filter by bridge', bOpts, this._filterBridge, (id) => {
-          this._filterBridge = id;
-          this._renderMain();
-        });
+        const bSeg = createSegmented('Filter by bridge', bOpts, this._filterBridge, (id) => { this._filterBridge = id; this._renderMain(); });
         this._remotesFilterHost.append(bSeg.el);
       }
     }
@@ -1666,7 +2387,7 @@ class IrDashboardCard extends HTMLElement {
             h('div', { class: 'ir-starter-title', text: 'Create your first virtual remote' }),
             h('p', {
               class: 'ir-starter-body',
-              text: 'Choose a device type, teach and test each button from your physical remote, and deploy a clean virtual handset card right here.',
+              text: 'Choose a device type, import ready-made IR codes from your local library or teach buttons live from your physical remote, and deploy a clean handset card right here.',
             }),
           ),
           h('div', { class: 'ir-starter-actions' },
@@ -1677,35 +2398,22 @@ class IrDashboardCard extends HTMLElement {
                   on: { click: () => this._openWizard({ presetId: dreoPreset.id }) },
                 }, icon('mdi:radiator'), 'Set up Dreo Oil Heater')
               : null,
-            h('button', {
-              class: 'ui-btn',
-              type: 'button',
-              on: { click: () => this._openWizard() },
-            }, icon('mdi:magic-staff'), 'Start guided wizard'),
+            h('button', { class: 'ui-btn', type: 'button', on: { click: () => this._openWizard() } }, icon('mdi:magic-staff'), 'Start guided wizard'),
           ),
         ),
         h('div', { class: 'ir-starter-alt' },
-          h('button', {
-            class: 'ir-starter-tile',
-            type: 'button',
-            on: { click: () => this._openManual() },
-          },
+          h('button', { class: 'ir-starter-tile', type: 'button', on: { click: () => this._openManual(null, 'library') } },
+            h('span', { class: 'ir-starter-tile-ic' }, icon('mdi:database-search-outline')),
+            h('span', {},
+              h('div', { class: 'ir-starter-tile-t', text: 'Import from IR code library' }),
+              h('div', { class: 'ir-starter-tile-s', text: libCount ? `Browse ${fmtCount(libCount)} local remotes by category and brand, test codes live, and import.` : 'Install Flipper-IRDB + SmartIR locally and search 9,000+ remotes.' }),
+            ),
+          ),
+          h('button', { class: 'ir-starter-tile', type: 'button', on: { click: () => this._openManual() } },
             h('span', { class: 'ir-starter-tile-ic' }, icon('mdi:tune-vertical')),
             h('span', {},
               h('div', { class: 'ir-starter-tile-t', text: 'Manual remote builder' }),
-              h('div', { class: 'ir-starter-tile-s', text: 'Pick any device type, import a custom photo, customize buttons, or paste IR codes directly.' }),
-            ),
-          ),
-          h('button', {
-            class: 'ir-starter-tile',
-            type: 'button',
-            disabled: onlineBridges.length === 0,
-            on: { click: () => onlineBridges[0] && this._openSniffer(onlineBridges[0]) },
-          },
-            h('span', { class: 'ir-starter-tile-ic' }, icon('mdi:radar')),
-            h('span', {},
-              h('div', { class: 'ir-starter-tile-t', text: 'Test IR receiver' }),
-              h('div', { class: 'ir-starter-tile-s', text: 'Verify your IR bridge hears your physical remote and inspect raw codes before building.' }),
+              h('div', { class: 'ir-starter-tile-s', text: 'Pick any device type, import a custom photo, customize buttons, or paste IR codes.' }),
             ),
           ),
         ),
@@ -1885,17 +2593,12 @@ class IrDashboardCard extends HTMLElement {
               this._openManual(carry);
             },
           },
-        }, icon('mdi:tune-vertical'), 'Switch to manual'),
-        h('button', {
-          class: 'ir-close-btn',
-          type: 'button',
-          attrs: { 'aria-label': 'Close' },
-          on: { click: () => dlg.close() },
-        }, icon('mdi:close')),
+        }, icon('mdi:tune-vertical'), h('span', { class: 'ir-hide-xs', text: 'Manual' })),
+        h('button', { class: 'ir-close-btn', type: 'button', attrs: { 'aria-label': 'Close' }, on: { click: () => dlg.close() } }, icon('mdi:close')),
       ),
     );
 
-    const stepLabels = ['Choose device', 'Teach & test', 'Deploy'];
+    const stepLabels = ['Device', 'Teach & test', 'Deploy'];
     const stepsBar = h('div', { class: 'ir-steps' });
     stepLabels.forEach((lbl, i) => {
       const n = i + 1;
@@ -1912,10 +2615,8 @@ class IrDashboardCard extends HTMLElement {
     const body = h('div', { class: 'ir-dlg-body' });
     if (wiz.error) body.append(h('div', { class: 'ir-error-banner', text: wiz.error }));
 
-    // --- STEP 1: Device Type, Visual, Name & Bridge ---
     if (wiz.step === 1) {
       const curType = this._deviceTypeById(wiz.draft.device_type);
-
       const previewCard = document.createElement('ir-remote-card');
       const refreshPreview = () => {
         previewCard.data = {
@@ -1957,10 +2658,7 @@ class IrDashboardCard extends HTMLElement {
         bridgeSel.append(h('option', { value: '', text: 'No IR bridge available yet' }));
       } else {
         for (const b of this._bridges) {
-          const opt = h('option', {
-            value: b.bridge_id,
-            text: `${b.name}${b.model ? ` (${b.model})` : ''}${b.online ? '' : ' — Offline'}`,
-          });
+          const opt = h('option', { value: b.bridge_id, text: `${b.name}${b.model ? ` (${b.model})` : ''}${b.online ? '' : ' — Offline'}` });
           if (b.bridge_id === wiz.draft.bridge_id) opt.selected = true;
           bridgeSel.append(opt);
         }
@@ -1971,13 +2669,7 @@ class IrDashboardCard extends HTMLElement {
         type: 'text',
         value: wiz.draft.name || '',
         placeholder: `e.g. ${wiz.draft.area ? `${wiz.draft.area} ` : ''}${curType.name.split('/')[0].trim()}`,
-        on: {
-          input: (ev) => {
-            wiz.draft.name = ev.target.value;
-            wiz.error = '';
-            refreshPreview();
-          },
-        },
+        on: { input: (ev) => { wiz.draft.name = ev.target.value; wiz.error = ''; refreshPreview(); } },
       });
 
       const areaInput = h('input', {
@@ -2020,7 +2712,6 @@ class IrDashboardCard extends HTMLElement {
       body.append(h('div', { class: 'ir-step1-layout' }, formCol, previewCard));
     }
 
-    // --- STEP 2: Teach & Test Buttons ---
     if (wiz.step === 2) {
       let activeIdx = realButtons.findIndex((b) => b.id === wiz.selectedButtonId);
       if (activeIdx < 0 && realButtons.length > 0) {
@@ -2050,9 +2741,9 @@ class IrDashboardCard extends HTMLElement {
         },
       };
 
-      const leftCol = h('div', { style: { display: 'flex', 'flex-direction': 'column', gap: '10px' } },
+      const leftCol = h('div', { style: { display: 'flex', 'flex-direction': 'column', gap: '10px', 'min-width': '0' } },
         previewCard,
-        h('div', { class: 'ui-meta', style: { 'text-align': 'center' }, text: `${learnedCount} of ${realButtons.length} buttons learned — tap any key on the remote to select it` }),
+        h('div', { class: 'ui-meta', style: { 'text-align': 'center' }, text: `${learnedCount} of ${realButtons.length} buttons learned — tap any key to select it` }),
       );
 
       const station = h('div', { class: 'ir-teach-station' });
@@ -2072,30 +2763,14 @@ class IrDashboardCard extends HTMLElement {
               h('button', {
                 class: 'ir-mini-btn icon-only',
                 type: 'button',
-                title: 'Previous button',
                 disabled: activeIdx <= 0 || wiz.listening,
-                on: {
-                  click: () => {
-                    wiz.selectedButtonId = realButtons[activeIdx - 1].id;
-                    wiz.testStatus = '';
-                    wiz.error = '';
-                    this._renderWizard();
-                  },
-                },
+                on: { click: () => { wiz.selectedButtonId = realButtons[activeIdx - 1].id; wiz.testStatus = ''; wiz.error = ''; this._renderWizard(); } },
               }, icon('mdi:chevron-left')),
               h('button', {
                 class: 'ir-mini-btn icon-only',
                 type: 'button',
-                title: 'Next button',
                 disabled: activeIdx >= realButtons.length - 1 || wiz.listening,
-                on: {
-                  click: () => {
-                    wiz.selectedButtonId = realButtons[activeIdx + 1].id;
-                    wiz.testStatus = '';
-                    wiz.error = '';
-                    this._renderWizard();
-                  },
-                },
+                on: { click: () => { wiz.selectedButtonId = realButtons[activeIdx + 1].id; wiz.testStatus = ''; wiz.error = ''; this._renderWizard(); } },
               }, icon('mdi:chevron-right')),
             ),
           ),
@@ -2131,9 +2806,7 @@ class IrDashboardCard extends HTMLElement {
             }
           } catch (err) {
             wiz.listening = false;
-            if (err?.code !== 'cancelled') {
-              wiz.error = err?.message || 'Did not receive an IR signal. Try aiming closer to the bridge.';
-            }
+            if (err?.code !== 'cancelled') wiz.error = err?.message || 'Did not receive an IR signal. Try aiming closer to the bridge.';
           }
           this._renderWizard();
         };
@@ -2145,12 +2818,7 @@ class IrDashboardCard extends HTMLElement {
           wiz.testStatus = `Sending ${activeBtn.label}…`;
           this._renderWizard();
           try {
-            await this._hass.callWS({
-              type: 'rf_dashboard/ir/send',
-              bridge_id: bridge.bridge_id,
-              signal: activeBtn.signal,
-              repeats: activeBtn.repeats || 1,
-            });
+            await this._hass.callWS({ type: 'rf_dashboard/ir/send', bridge_id: bridge.bridge_id, signal: activeBtn.signal, repeats: activeBtn.repeats || 1 });
             wiz.testStatus = `Sent ${activeBtn.label} via ${bridge.name} — did your device respond?`;
           } catch (err) {
             wiz.error = err?.message || 'Could not send test signal.';
@@ -2166,11 +2834,7 @@ class IrDashboardCard extends HTMLElement {
               h('div', { class: 'ir-listen-ring' }, icon('mdi:access-point-network')),
               h('div', { style: { 'font-weight': '600', 'font-size': '15px' }, text: `Point your remote at ${bridge?.name || 'your IR bridge'} and press ${activeBtn.label}` }),
               h('div', { class: 'ir-listen-timer', dataset: { role: 'wiz-timer' }, text: `Listening… ${wiz.countdown || 30}s left` }),
-              h('button', {
-                class: 'ui-btn',
-                type: 'button',
-                on: { click: () => { this._cancelActiveLearn(bridge?.bridge_id); wiz.listening = false; this._renderWizard(); } },
-              }, 'Cancel'),
+              h('button', { class: 'ui-btn', type: 'button', on: { click: () => { this._cancelActiveLearn(bridge?.bridge_id); wiz.listening = false; this._renderWizard(); } } }, 'Cancel'),
             ),
           );
         } else if (activeBtn.signal) {
@@ -2185,53 +2849,21 @@ class IrDashboardCard extends HTMLElement {
                 ? h('div', { class: 'ui-sub', style: { color: 'var(--c-ink)' }, text: wiz.testStatus })
                 : h('div', { class: 'ui-sub', text: 'Tap Test on device to make sure your appliance responds, then continue.' }),
               h('div', { class: 'ir-row-actions' },
-                h('button', {
-                  class: 'ui-btn ui-btn-transmit',
-                  type: 'button',
-                  disabled: wiz.testing || !bridge?.online,
-                  on: { click: testActiveButton },
-                }, icon('mdi:send'), wiz.testing ? 'Sending…' : 'Test on device'),
+                h('button', { class: 'ui-btn ui-btn-transmit', type: 'button', disabled: wiz.testing || !bridge?.online, on: { click: testActiveButton } }, icon('mdi:send'), wiz.testing ? 'Sending…' : 'Test on device'),
                 activeIdx < realButtons.length - 1
-                  ? h('button', {
-                      class: 'ui-btn ui-btn-primary',
-                      type: 'button',
-                      on: {
-                        click: () => {
-                          wiz.selectedButtonId = realButtons[activeIdx + 1].id;
-                          wiz.testStatus = '';
-                          wiz.error = '';
-                          this._renderWizard();
-                        },
-                      },
-                    }, `Next: ${realButtons[activeIdx + 1].label}`, icon('mdi:arrow-right'))
-                  : h('button', {
-                      class: 'ui-btn ui-btn-primary',
-                      type: 'button',
-                      on: { click: () => { wiz.step = 3; this._renderWizard(); } },
-                    }, 'Review & deploy', icon('mdi:arrow-right')),
+                  ? h('button', { class: 'ui-btn ui-btn-primary', type: 'button', on: { click: () => { wiz.selectedButtonId = realButtons[activeIdx + 1].id; wiz.testStatus = ''; wiz.error = ''; this._renderWizard(); } } }, `Next: ${realButtons[activeIdx + 1].label}`, icon('mdi:arrow-right'))
+                  : h('button', { class: 'ui-btn ui-btn-primary', type: 'button', on: { click: () => { wiz.step = 3; this._renderWizard(); } } }, 'Review & deploy', icon('mdi:arrow-right')),
               ),
             ),
           );
         } else {
           station.append(
             h('div', { class: 'ir-listen-box' },
-              h('p', {
-                class: 'ui-sub',
-                text: `Press Listen, then aim your physical remote at ${bridge?.name || 'your IR bridge'} and tap ${activeBtn.label}.`,
-              }),
+              h('p', { class: 'ui-sub', text: `Press Listen, then aim your physical remote at ${bridge?.name || 'your IR bridge'} and tap ${activeBtn.label}.` }),
               h('div', { class: 'ir-row-actions', style: { 'justify-content': 'center' } },
-                h('button', {
-                  class: 'ui-btn ui-btn-primary',
-                  type: 'button',
-                  disabled: !bridge?.online,
-                  on: { click: startLearnForActive },
-                }, icon('mdi:access-point-network'), 'Listen for IR signal'),
+                h('button', { class: 'ui-btn ui-btn-primary', type: 'button', disabled: !bridge?.online, on: { click: startLearnForActive } }, icon('mdi:access-point-network'), 'Listen for IR signal'),
                 activeIdx < realButtons.length - 1
-                  ? h('button', {
-                      class: 'ui-btn',
-                      type: 'button',
-                      on: { click: () => { wiz.selectedButtonId = realButtons[activeIdx + 1].id; this._renderWizard(); } },
-                    }, 'Skip for now')
+                  ? h('button', { class: 'ui-btn', type: 'button', on: { click: () => { wiz.selectedButtonId = realButtons[activeIdx + 1].id; this._renderWizard(); } } }, 'Skip')
                   : null,
               ),
             ),
@@ -2239,12 +2871,7 @@ class IrDashboardCard extends HTMLElement {
         }
 
         if (wiz.showPaste) {
-          const ta = h('textarea', {
-            class: 'ir-textarea',
-            rows: 2,
-            placeholder: 'Paste Tuya/SmartIR base64, Pronto hex (0000 ...), or raw timings [9000, -4500, ...]',
-            value: serializeSignalForInput(activeBtn.signal),
-          });
+          const ta = h('textarea', { class: 'ir-textarea', rows: 2, placeholder: 'Paste Tuya/SmartIR base64, Pronto hex (0000 ...), or raw timings [9000, -4500, ...]', value: serializeSignalForInput(activeBtn.signal) });
           station.append(
             h('div', { class: 'ir-code-drawer' },
               ta,
@@ -2255,13 +2882,8 @@ class IrDashboardCard extends HTMLElement {
                   on: {
                     click: () => {
                       const sig = parseManualCodeInput(ta.value, activeBtn.signal);
-                      if (!sig) {
-                        wiz.error = 'Paste a valid IR code, Pronto hex, or JSON timings array.';
-                      } else {
-                        activeBtn.signal = sig;
-                        wiz.showPaste = false;
-                        wiz.error = '';
-                      }
+                      if (!sig) wiz.error = 'Paste a valid IR code, Pronto hex, or JSON timings array.';
+                      else { activeBtn.signal = sig; wiz.showPaste = false; wiz.error = ''; }
                       this._renderWizard();
                     },
                   },
@@ -2274,14 +2896,8 @@ class IrDashboardCard extends HTMLElement {
 
         station.append(
           h('div', { class: 'ir-toggle-row' },
-            h('span', { class: 'ui-sub', text: 'Auto-advance to next button after capture' }),
-            h('input', {
-              type: 'checkbox',
-              class: 'ui-switch',
-              checked: wiz.autoAdvance,
-              attrs: { role: 'switch', 'aria-label': 'Auto-advance after capture' },
-              on: { change: (ev) => { wiz.autoAdvance = ev.target.checked; } },
-            }),
+            h('span', { class: 'ui-sub', text: 'Auto-advance after capture' }),
+            h('input', { type: 'checkbox', class: 'ui-switch', checked: wiz.autoAdvance, attrs: { role: 'switch' }, on: { change: (ev) => { wiz.autoAdvance = ev.target.checked; } } }),
           ),
           h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
             h('div', { class: 'ir-row-actions' },
@@ -2290,17 +2906,7 @@ class IrDashboardCard extends HTMLElement {
                 type: 'button',
                 on: {
                   click: () => {
-                    const nb = {
-                      id: newBtnId(),
-                      kind: 'button',
-                      label: `Button ${realButtons.length + 1}`,
-                      sublabel: '',
-                      icon: 'mdi:gesture-tap-button',
-                      span: 1,
-                      tone: 'default',
-                      repeats: 1,
-                      signal: null,
-                    };
+                    const nb = { id: newBtnId(), kind: 'button', label: `Button ${realButtons.length + 1}`, sublabel: '', icon: 'mdi:gesture-tap-button', span: 1, tone: 'default', repeats: 1, signal: null };
                     wiz.draft.buttons.push(nb);
                     wiz.buttonsTouched = true;
                     wiz.selectedButtonId = nb.id;
@@ -2308,11 +2914,7 @@ class IrDashboardCard extends HTMLElement {
                   },
                 },
               }, icon('mdi:plus'), 'Add button'),
-              h('button', {
-                class: 'ir-mini-btn',
-                type: 'button',
-                on: { click: () => { wiz.showPaste = !wiz.showPaste; this._renderWizard(); } },
-              }, icon('mdi:code-tags'), 'Paste code'),
+              h('button', { class: 'ir-mini-btn', type: 'button', on: { click: () => { wiz.showPaste = !wiz.showPaste; this._renderWizard(); } } }, icon('mdi:code-tags'), 'Paste code'),
             ),
             realButtons.length > 1
               ? h('button', {
@@ -2336,61 +2938,27 @@ class IrDashboardCard extends HTMLElement {
       body.append(h('div', { class: 'ir-teach-layout' }, leftCol, station));
     }
 
-    // --- STEP 3: Review & Deploy ---
     if (wiz.step === 3) {
       const livePreview = document.createElement('ir-remote-card');
-      livePreview.data = {
-        hass: this._hass,
-        remote: wiz.draft,
-        bridge,
-        mode: 'preview',
-      };
+      livePreview.data = { hass: this._hass, remote: wiz.draft, bridge, mode: 'preview' };
 
       const summary = h('div', { class: 'ir-review-card' },
         h('div', { style: { 'font-size': '16px', 'font-weight': '600' }, text: 'Ready to deploy' }),
-        h('p', {
-          class: 'ui-sub',
-          text: 'Try tapping any learned button on the live preview to confirm your device responds before deploying to the IR tab.',
-        }),
+        h('p', { class: 'ui-sub', text: 'Tap any learned button on the live preview to confirm your device responds before deploying to the IR tab.' }),
         h('div', { class: 'ir-pills' },
           h('span', { class: 'ir-pill' }, icon('mdi:access-point'), bridge?.name || 'No bridge'),
           h('span', { class: 'ir-pill' }, icon('mdi:check-circle-outline'), `${learnedCount} of ${realButtons.length} buttons learned`),
           wiz.draft.area ? h('span', { class: 'ir-pill' }, icon('mdi:home-outline'), wiz.draft.area) : null,
         ),
-        learnedCount < realButtons.length
-          ? h('p', {
-              class: 'ui-meta',
-              text: `${realButtons.length - learnedCount} unlearned button${realButtons.length - learnedCount === 1 ? '' : 's'} will show a quick Teach shortcut on the card so you can finish them anytime.`,
-            })
-          : null,
         h('div', { class: 'ir-toggle-row' },
-          h('div', {},
-            h('div', { style: { 'font-weight': '500' }, text: 'Show room temperature & humidity' }),
-            h('div', { class: 'ui-meta', text: 'Displays companion sensors from your IR bridge in the card header.' }),
-          ),
-          h('input', {
-            type: 'checkbox',
-            class: 'ui-switch',
-            checked: wiz.draft.show_bridge_sensors !== false,
-            attrs: { role: 'switch' },
-            on: { change: (ev) => { wiz.draft.show_bridge_sensors = ev.target.checked; this._renderWizard(); } },
-          }),
+          h('div', {}, h('div', { style: { 'font-weight': '500' }, text: 'Show room temperature & humidity' }), h('div', { class: 'ui-meta', text: 'Displays companion sensors from your IR bridge.' })),
+          h('input', { type: 'checkbox', class: 'ui-switch', checked: wiz.draft.show_bridge_sensors !== false, attrs: { role: 'switch' }, on: { change: (ev) => { wiz.draft.show_bridge_sensors = ev.target.checked; this._renderWizard(); } } }),
         ),
         h('div', { class: 'ir-toggle-row' },
-          h('div', {},
-            h('div', { style: { 'font-weight': '500' }, text: 'Create Home Assistant button entities' }),
-            h('div', { class: 'ui-meta', text: 'Optional. The rf_dashboard.send_ir action always works in automations even with this off.' }),
-          ),
-          h('input', {
-            type: 'checkbox',
-            class: 'ui-switch',
-            checked: Boolean(wiz.draft.expose_entities),
-            attrs: { role: 'switch' },
-            on: { change: (ev) => { wiz.draft.expose_entities = ev.target.checked; } },
-          }),
+          h('div', {}, h('div', { style: { 'font-weight': '500' }, text: 'Create Home Assistant button entities' }), h('div', { class: 'ui-meta', text: 'Optional. rf_dashboard.send_ir always works in automations.' })),
+          h('input', { type: 'checkbox', class: 'ui-switch', checked: Boolean(wiz.draft.expose_entities), attrs: { role: 'switch' }, on: { change: (ev) => { wiz.draft.expose_entities = ev.target.checked; } } }),
         ),
       );
-
       body.append(h('div', { class: 'ir-review-layout' }, livePreview, summary));
     }
 
@@ -2420,12 +2988,7 @@ class IrDashboardCard extends HTMLElement {
 
     const foot = h('div', { class: 'ir-dlg-foot' },
       wiz.step > 1
-        ? h('button', {
-            class: 'ui-btn',
-            type: 'button',
-            disabled: wiz.listening || wiz.saving,
-            on: { click: () => { wiz.step -= 1; wiz.error = ''; this._renderWizard(); } },
-          }, icon('mdi:arrow-left'), 'Back')
+        ? h('button', { class: 'ui-btn', type: 'button', disabled: wiz.listening || wiz.saving, on: { click: () => { wiz.step -= 1; wiz.error = ''; this._renderWizard(); } } }, icon('mdi:arrow-left'), 'Back')
         : h('button', { class: 'ui-btn', type: 'button', on: { click: () => dlg.close() } }, 'Cancel'),
       h('div', { class: 'ir-dlg-foot-r' },
         wiz.step === 1
@@ -2434,25 +2997,21 @@ class IrDashboardCard extends HTMLElement {
               type: 'button',
               on: {
                 click: () => {
-                  if (!wiz.draft.name?.trim()) {
-                    wiz.error = 'Enter a name for this remote.';
-                    this._renderWizard();
-                    return;
-                  }
+                  if (!wiz.draft.name?.trim()) { wiz.error = 'Enter a name for this remote.'; this._renderWizard(); return; }
                   wiz.step = 2;
                   wiz.error = '';
                   this._renderWizard();
                 },
               },
-            }, 'Next: Teach buttons', icon('mdi:arrow-right'))
+            }, 'Next: Teach', icon('mdi:arrow-right'))
           : wiz.step === 2
             ? [
-                h('button', { class: 'ui-btn', type: 'button', disabled: wiz.listening || wiz.saving, on: { click: () => saveWizard(false) } }, 'Save draft'),
-                h('button', { class: 'ui-btn ui-btn-primary', type: 'button', disabled: wiz.listening, on: { click: () => { wiz.step = 3; wiz.error = ''; this._renderWizard(); } } }, 'Review & deploy', icon('mdi:arrow-right')),
+                h('button', { class: 'ui-btn', type: 'button', disabled: wiz.listening || wiz.saving, on: { click: () => saveWizard(false) } }, 'Draft'),
+                h('button', { class: 'ui-btn ui-btn-primary', type: 'button', disabled: wiz.listening, on: { click: () => { wiz.step = 3; wiz.error = ''; this._renderWizard(); } } }, 'Review', icon('mdi:arrow-right')),
               ]
             : [
-                h('button', { class: 'ui-btn', type: 'button', disabled: wiz.saving, on: { click: () => saveWizard(false) } }, 'Save draft'),
-                h('button', { class: 'ui-btn ui-btn-primary', type: 'button', disabled: wiz.saving, on: { click: () => saveWizard(true) } }, icon('mdi:rocket-launch-outline'), wiz.saving ? 'Deploying…' : 'Deploy to IR tab'),
+                h('button', { class: 'ui-btn', type: 'button', disabled: wiz.saving, on: { click: () => saveWizard(false) } }, 'Draft'),
+                h('button', { class: 'ui-btn ui-btn-primary', type: 'button', disabled: wiz.saving, on: { click: () => saveWizard(true) } }, icon('mdi:rocket-launch-outline'), wiz.saving ? 'Deploying…' : 'Deploy'),
               ],
       ),
     );
@@ -2461,17 +3020,17 @@ class IrDashboardCard extends HTMLElement {
   }
 
   // -------------------------------------------------------------------------
-  // Dedicated Manual Remote Builder (Clean blank start + top Device Type picker
-  // with icons + smart SVG / custom image stage + live split workbench)
+  // Mobile-First Manual Remote Builder + Integrated Faceted IR Library Browser
   // -------------------------------------------------------------------------
 
-  _openManual(existing = null) {
+  _openManual(existing = null, initialTab = 'build') {
     const draft = existing
       ? deepClone(existing)
       : this._buildBlankDraft('custom', this._defaultBridgeId());
     this._manual = {
       draft,
       isEdit: Boolean(existing?.id),
+      activeTab: initialTab, // 'build' | 'library' | 'preview'
       buttonsTouched: Boolean(existing),
       offerSuggestedFor: null,
       learningBtnId: null,
@@ -2480,15 +3039,31 @@ class IrDashboardCard extends HTMLElement {
       showJson: false,
       error: '',
       saving: false,
+      lib: {
+        deviceType: draft.device_type && draft.device_type !== 'custom' ? draft.device_type : 'all',
+        brand: 'all',
+        query: '',
+        source: 'all',
+        loading: false,
+        detailLoading: false,
+        syncing: false,
+        result: null,
+        selectedDevice: null,
+        checkedIds: new Set(),
+        error: '',
+      },
     };
     this._renderManual();
     if (!this._manualDlg.open) this._manualDlg.showModal();
+    if (initialTab === 'library') {
+      this._queryLibraryBrowser(this._manual.lib, () => this._renderManual());
+    }
   }
 
   _renderManual() {
     const man = this._manual;
     if (!man || !this._ui) return;
-    const { h, clear, icon, toast } = this._ui;
+    const { h, clear, icon, createSegmented, toast } = this._ui;
     const dlg = this._manualDlg;
     this._closeDeviceTypePopover();
     clear(dlg);
@@ -2496,6 +3071,7 @@ class IrDashboardCard extends HTMLElement {
     const bridge = this._bridgeById(man.draft.bridge_id) || this._bridges[0] || null;
     const curType = this._deviceTypeById(man.draft.device_type);
     const cols = man.draft.columns >= 3 ? 3 : 2;
+    const compact = this._isCompactViewport();
 
     const head = h('div', { class: 'ir-dlg-head' },
       h('div', { class: 'ir-dlg-head-l' },
@@ -2514,14 +3090,30 @@ class IrDashboardCard extends HTMLElement {
               this._openWizard({ existing: carry, startStep: 2 });
             },
           },
-        }, icon('mdi:magic-staff'), 'Open in wizard'),
-        h('button', {
-          class: 'ir-close-btn',
-          type: 'button',
-          attrs: { 'aria-label': 'Close' },
-          on: { click: () => dlg.close() },
-        }, icon('mdi:close')),
+        }, icon('mdi:magic-staff'), h('span', { class: 'ir-hide-xs', text: 'Wizard' })),
+        h('button', { class: 'ir-close-btn', type: 'button', attrs: { 'aria-label': 'Close' }, on: { click: () => dlg.close() } }, icon('mdi:close')),
       ),
+    );
+
+    const tabOpts = compact
+      ? [['build', 'Build'], ['library', 'IR library'], ['preview', 'Preview']]
+      : [['build', 'Design & buttons'], ['library', 'Import from IR library']];
+    const activeTab = (!compact && man.activeTab === 'preview') ? 'build' : man.activeTab;
+
+    const tabSeg = createSegmented('Builder views', tabOpts, activeTab, (next) => {
+      man.activeTab = next;
+      if (next === 'library' && !man.lib.result && !man.lib.loading) {
+        this._queryLibraryBrowser(man.lib, () => this._renderManual());
+      } else {
+        this._renderManual();
+      }
+    });
+
+    const subbar = h('div', { class: 'ir-dlg-subbar' },
+      tabSeg.el,
+      !compact && this._libStatus?.total_devices
+        ? h('span', { class: 'ui-meta', text: `${fmtCount(this._libStatus.total_devices)} remotes in local library` })
+        : null,
     );
 
     const body = h('div', { class: 'ir-dlg-body' });
@@ -2538,490 +3130,440 @@ class IrDashboardCard extends HTMLElement {
     };
     syncPreview();
 
-    // TOP IDENTITY BAR: Device Type (first, with icons!) | Remote Name | Room
-    const dtPicker = this._createDeviceTypePicker(dlg, man.draft.device_type, (dt) => {
-      man.draft.device_type = dt.id;
-      man.draft.category = dt.id;
-      man.draft.icon = dt.icon;
-      man.draft.accent = dt.accent;
-      man.draft.columns = dt.default_columns || 2;
-      man.draft.chassis = dt.default_chassis || 'handset';
-      const anyLearned = (man.draft.buttons || []).some((b) => Boolean(b.signal));
-      if (!anyLearned && !man.buttonsTouched) {
-        man.draft.buttons = this._suggestedButtonsFor(dt.id);
-        man.offerSuggestedFor = null;
-      } else if (dt.id !== 'custom') {
-        man.offerSuggestedFor = dt;
-      }
-      this._renderManual();
-    });
-
-    const nameInput = h('input', {
-      class: 'ir-input',
-      type: 'text',
-      value: man.draft.name || '',
-      placeholder: `e.g. ${man.draft.area ? `${man.draft.area} ` : ''}${curType.name.split('/')[0].trim()}`,
-      on: {
-        input: (ev) => {
-          man.draft.name = ev.target.value;
-          man.error = '';
-          syncPreview();
-        },
-      },
-    });
-
-    const areaInput = h('input', {
-      class: 'ir-input',
-      type: 'text',
-      value: man.draft.area || '',
-      placeholder: 'e.g. Living Room',
-      on: { input: (ev) => { man.draft.area = ev.target.value; syncPreview(); } },
-    });
-
-    body.append(
-      h('div', { class: 'ir-manual-top' },
-        h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Device type' }), dtPicker),
-        h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Remote name' }), nameInput),
-        h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Room' }), areaInput),
-      ),
-    );
-
-    if (man.offerSuggestedFor) {
-      const dt = man.offerSuggestedFor;
-      body.append(
-        h('div', { class: 'ir-suggest-banner' },
-          h('span', { text: `Want to replace the button list with standard ${dt.name} buttons?` }),
-          h('div', { class: 'ir-row-actions' },
-            h('button', {
-              class: 'ir-mini-btn active',
-              type: 'button',
-              on: {
-                click: () => {
-                  man.draft.buttons = this._suggestedButtonsFor(dt.id);
-                  man.offerSuggestedFor = null;
-                  this._renderManual();
-                },
-              },
-            }, 'Load suggested buttons'),
-            h('button', {
-              class: 'ir-mini-btn',
-              type: 'button',
-              on: { click: () => { man.offerSuggestedFor = null; this._renderManual(); } },
-            }, 'Keep mine'),
-          ),
-        ),
-      );
-    }
-
-    // LEFT COLUMN: Live interactive preview + Appearance (SVG / Smart Image Import) + Layout & Bridge
-    const appearance = this._buildAppearanceControl(
-      man.draft,
-      () => this._renderManual(),
-      (msg) => { man.error = msg; this._renderManual(); },
-    );
-
-    const bridgeSel = h('select', {
-      class: 'ir-select',
-      on: { change: (ev) => { man.draft.bridge_id = ev.target.value; this._renderManual(); } },
-    });
-    if (!this._bridges.length) {
-      bridgeSel.append(h('option', { value: '', text: 'No IR bridge available' }));
-    } else {
-      for (const b of this._bridges) {
-        const o = h('option', { value: b.bridge_id, text: `${b.name}${b.online ? '' : ' (Offline)'}` });
-        if (b.bridge_id === man.draft.bridge_id) o.selected = true;
-        bridgeSel.append(o);
-      }
-    }
-
-    const swatches = h('div', { class: 'ir-swatches' });
-    for (const sw of this._accents) {
-      swatches.append(h('button', {
-        type: 'button',
-        class: 'ir-swatch',
-        title: sw.label,
-        style: { background: sw.color },
-        dataset: { selected: String(man.draft.accent === sw.color) },
-        on: { click: () => { man.draft.accent = sw.color; this._renderManual(); } },
-      }));
-    }
-
-    const settingsBox = h('div', { class: 'ir-manual-settings' },
-      h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'IR bridge' }), bridgeSel),
-      h('div', { class: 'ir-field-grid' },
-        h('div', { class: 'ir-field' },
-          h('label', { class: 'ir-label', text: 'Keypad columns' }),
-          h('select', {
-            class: 'ir-select',
-            on: { change: (ev) => { man.draft.columns = Number(ev.target.value); this._renderManual(); } },
-          },
-            ...[2, 3].map((c) => {
-              const o = h('option', { value: String(c), text: `${c} columns` });
-              if (cols === c) o.selected = true;
-              return o;
-            }),
-          ),
-        ),
-        h('div', { class: 'ir-field' },
-          h('label', { class: 'ir-label', text: 'Keypad frame' }),
-          h('select', {
-            class: 'ir-select',
-            on: { change: (ev) => { man.draft.chassis = ev.target.value; this._renderManual(); } },
-          },
-            ...[['handset', 'Handset'], ['compact', 'Compact pad'], ['grid', 'Minimal grid']].map(([v, l]) => {
-              const o = h('option', { value: v, text: l });
-              if ((man.draft.chassis || 'handset') === v) o.selected = true;
-              return o;
-            }),
-          ),
-        ),
-      ),
-      h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Accent color' }), swatches),
-      h('div', { class: 'ir-toggle-row' },
-        h('span', { class: 'ui-meta', text: 'Show bridge temp & humidity' }),
-        h('input', {
-          type: 'checkbox',
-          class: 'ui-switch',
-          checked: man.draft.show_bridge_sensors !== false,
-          attrs: { role: 'switch' },
-          on: { change: (ev) => { man.draft.show_bridge_sensors = ev.target.checked; this._renderManual(); } },
-        }),
-      ),
-      h('div', { class: 'ir-toggle-row' },
-        h('span', { class: 'ui-meta', text: 'Create HA button entities' }),
-        h('input', {
-          type: 'checkbox',
-          class: 'ui-switch',
-          checked: Boolean(man.draft.expose_entities),
-          attrs: { role: 'switch' },
-          on: { change: (ev) => { man.draft.expose_entities = ev.target.checked; } },
-        }),
-      ),
-    );
-
-    const leftCol = h('div', { class: 'ir-manual-left' }, preview, appearance, settingsBox);
-
-    // RIGHT COLUMN: Buttons Workbench
-    const rightCol = h('div', { class: 'ir-manual-right' });
-    rightCol.append(
-      h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
-        h('strong', { style: { 'font-size': '14.5px' }, text: `Buttons (${(man.draft.buttons || []).filter((b) => b.kind !== 'divider').length})` }),
-        h('div', { class: 'ir-row-actions' },
-          h('button', {
-            class: 'ir-mini-btn active',
-            type: 'button',
-            on: {
-              click: () => {
-                man.buttonsTouched = true;
-                man.draft.buttons.push({
-                  id: newBtnId(),
-                  kind: 'button',
-                  label: 'New button',
-                  sublabel: '',
-                  icon: 'mdi:gesture-tap-button',
-                  span: 1,
-                  tone: 'default',
-                  repeats: 1,
-                  signal: null,
-                });
-                this._renderManual();
-              },
-            },
-          }, icon('mdi:plus'), 'Add button'),
-          h('button', {
-            class: 'ir-mini-btn',
-            type: 'button',
-            on: {
-              click: () => {
-                man.buttonsTouched = true;
-                man.draft.buttons.push({ id: newBtnId(), kind: 'divider', label: 'Section', span: 3 });
-                this._renderManual();
-              },
-            },
-          }, icon('mdi:minus'), 'Divider'),
-          h('button', {
-            class: `ir-mini-btn${man.showJson ? ' active' : ''}`,
-            type: 'button',
-            on: { click: () => { man.showJson = !man.showJson; this._renderManual(); } },
-          }, icon('mdi:code-json'), 'JSON'),
-        ),
-      ),
-    );
-
-    if (man.showJson) {
-      const cleanForExport = deepClone(man.draft);
-      delete cleanForExport._imgMeta;
-      const jsonTa = h('textarea', { class: 'ir-textarea', rows: 7, value: JSON.stringify(cleanForExport, null, 2) });
+    const buildButtonsWorkbench = () => {
+      const rightCol = h('div', { class: 'ir-manual-right' });
+      const btnCount = (man.draft.buttons || []).filter((b) => b.kind !== 'divider').length;
       rightCol.append(
-        h('div', { class: 'ir-code-drawer' },
-          h('div', { class: 'ui-meta', text: 'Export or paste a complete remote JSON definition (including learned codes).' }),
-          jsonTa,
+        h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
+          h('strong', { style: { 'font-size': '14.5px' }, text: `Buttons (${btnCount})` }),
           h('div', { class: 'ir-row-actions' },
             h('button', {
               class: 'ir-mini-btn active',
               type: 'button',
               on: {
                 click: () => {
-                  try {
-                    const parsed = JSON.parse(jsonTa.value);
-                    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.buttons)) {
-                      throw new Error('JSON must include a buttons array.');
-                    }
-                    man.draft = { ...man.draft, ...parsed, id: man.draft.id || parsed.id };
-                    man.buttonsTouched = true;
-                    man.showJson = false;
-                    man.error = '';
-                    this._renderManual();
-                  } catch (err) {
-                    man.error = `Invalid JSON: ${err.message}`;
-                    this._renderManual();
-                  }
+                  man.buttonsTouched = true;
+                  man.draft.buttons.push({ id: newBtnId(), kind: 'button', label: 'New button', sublabel: '', icon: 'mdi:gesture-tap-button', span: 1, tone: 'default', repeats: 1, signal: null });
+                  this._renderManual();
                 },
               },
-            }, 'Apply JSON'),
+            }, icon('mdi:plus'), 'Add'),
             h('button', {
               class: 'ir-mini-btn',
               type: 'button',
-              on: {
-                click: async () => {
-                  const ok = await copyTextSafe(jsonTa.value);
-                  toast(this, ok ? 'Copied remote JSON' : 'Select and copy the JSON above');
-                },
-              },
-            }, icon('mdi:content-copy'), 'Copy'),
+              on: { click: () => { man.buttonsTouched = true; man.draft.buttons.push({ id: newBtnId(), kind: 'divider', label: 'Section', span: 3 }); this._renderManual(); } },
+            }, icon('mdi:minus'), 'Divider'),
+            h('button', {
+              class: `ir-mini-btn${man.showJson ? ' active' : ''}`,
+              type: 'button',
+              on: { click: () => { man.showJson = !man.showJson; this._renderManual(); } },
+            }, icon('mdi:code-json'), 'JSON'),
           ),
         ),
       );
-    }
 
-    const list = h('div', { class: 'ir-btn-list' });
-    (man.draft.buttons || []).forEach((btn, idx) => {
-      const isLearning = man.learningBtnId === btn.id;
-      const moveRow = (dir) => {
-        const target = idx + dir;
-        if (target < 0 || target >= man.draft.buttons.length) return;
-        const arr = man.draft.buttons;
-        [arr[idx], arr[target]] = [arr[target], arr[idx]];
-        man.buttonsTouched = true;
-        this._renderManual();
-      };
-
-      if (btn.kind === 'divider') {
-        list.append(
-          h('div', { class: 'ir-btn-row' },
-            h('div', { class: 'ir-btn-row-main' },
-              h('div', { class: 'ir-order-col' },
-                h('button', { class: 'ir-mini-btn tiny', type: 'button', disabled: idx === 0, on: { click: () => moveRow(-1) } }, icon('mdi:chevron-up')),
-                h('button', { class: 'ir-mini-btn tiny', type: 'button', disabled: idx === man.draft.buttons.length - 1, on: { click: () => moveRow(1) } }, icon('mdi:chevron-down')),
-              ),
-              h('span', { class: 'ui-meta', text: 'Divider' }),
-              h('input', {
-                class: 'ir-inline-input',
-                type: 'text',
-                value: btn.label || '',
-                on: { input: (ev) => { btn.label = ev.target.value; man.buttonsTouched = true; syncPreview(); } },
-              }),
-              h('button', {
-                class: 'ir-mini-btn icon-only danger',
-                type: 'button',
-                title: 'Delete divider',
-                on: { click: () => { man.draft.buttons.splice(idx, 1); man.buttonsTouched = true; this._renderManual(); } },
-              }, icon('mdi:delete-outline')),
-            ),
-          ),
-        );
-        return;
-      }
-
-      const row = h('div', { class: 'ir-btn-row', dataset: { learning: String(isLearning) } });
-      const learned = Boolean(btn.signal);
-      const isFull = (btn.span || 1) >= cols;
-
-      const mainLine = h('div', { class: 'ir-btn-row-main' },
-        h('div', { class: 'ir-order-col' },
-          h('button', { class: 'ir-mini-btn tiny', type: 'button', disabled: idx === 0, on: { click: () => moveRow(-1) } }, icon('mdi:chevron-up')),
-          h('button', { class: 'ir-mini-btn tiny', type: 'button', disabled: idx === man.draft.buttons.length - 1, on: { click: () => moveRow(1) } }, icon('mdi:chevron-down')),
-        ),
-        h('button', {
-          class: `ir-mini-btn icon-only${man.iconPickerBtnId === btn.id ? ' active' : ''}`,
-          type: 'button',
-          title: 'Choose icon',
-          on: { click: () => { man.iconPickerBtnId = man.iconPickerBtnId === btn.id ? null : btn.id; this._renderManual(); } },
-        }, icon(btn.icon || 'mdi:gesture-tap-button')),
-        h('input', {
-          class: 'ir-inline-input',
-          type: 'text',
-          value: btn.label || '',
-          placeholder: 'Label',
-          on: { input: (ev) => { btn.label = ev.target.value; man.buttonsTouched = true; syncPreview(); } },
-        }),
-        h('button', {
-          class: `ir-mini-btn${isFull ? ' active' : ''}`,
-          type: 'button',
-          title: 'Toggle full-width button',
-          text: isFull ? 'Full' : '1×',
-          on: { click: () => { btn.span = isFull ? 1 : cols; man.buttonsTouched = true; this._renderManual(); } },
-        }),
-        h('button', {
-          class: `ir-mini-btn${btn.tone === 'accent' ? ' active' : ''}`,
-          type: 'button',
-          title: 'Highlight with accent color',
-          on: { click: () => { btn.tone = btn.tone === 'accent' ? 'default' : 'accent'; man.buttonsTouched = true; this._renderManual(); } },
-        }, icon('mdi:palette-outline')),
-        isLearning
-          ? h('button', {
-              class: 'ir-mini-btn active',
-              type: 'button',
-              on: { click: () => { this._cancelActiveLearn(bridge?.bridge_id); man.learningBtnId = null; this._renderManual(); } },
-            }, icon('mdi:close'), 'Cancel')
-          : h('button', {
-              class: `ir-mini-btn${learned ? '' : ' active'}`,
-              type: 'button',
-              disabled: !bridge?.online || Boolean(man.learningBtnId),
-              on: {
-                click: async () => {
-                  man.learningBtnId = btn.id;
-                  man.error = '';
-                  this._renderManual();
-                  try {
-                    const sig = await this._runLearn(bridge.bridge_id, {
-                      remoteDevice: man.draft.name || 'ir_remote',
-                      remoteCommand: btn.id,
-                    });
-                    if (sig) {
-                      btn.signal = sig;
-                      man.buttonsTouched = true;
-                      toast(this, `Learned ${btn.label}`);
-                    }
-                  } catch (err) {
-                    if (err?.code !== 'cancelled') man.error = err?.message || `Failed to learn ${btn.label}.`;
-                  }
-                  man.learningBtnId = null;
-                  this._renderManual();
-                },
-              },
-            }, icon(learned ? 'mdi:check-circle' : 'mdi:access-point-network'), learned ? 'Re-learn' : 'Learn'),
-        h('button', {
-          class: 'ir-mini-btn',
-          type: 'button',
-          disabled: !learned || !bridge?.online,
-          title: 'Send test IR signal now',
-          on: {
-            click: async () => {
-              try {
-                await this._hass.callWS({ type: 'rf_dashboard/ir/send', bridge_id: bridge.bridge_id, signal: btn.signal, repeats: btn.repeats || 1 });
-                toast(this, `Sent ${btn.label}`);
-              } catch (err) {
-                man.error = err?.message || `Failed to test ${btn.label}.`;
-                this._renderManual();
-              }
-            },
-          },
-        }, icon('mdi:send'), 'Test'),
-        h('button', {
-          class: `ir-mini-btn icon-only${man.expandedCodeBtnId === btn.id ? ' active' : ''}`,
-          type: 'button',
-          title: 'Edit raw IR code & options',
-          on: { click: () => { man.expandedCodeBtnId = man.expandedCodeBtnId === btn.id ? null : btn.id; this._renderManual(); } },
-        }, icon('mdi:code-tags')),
-        h('button', {
-          class: 'ir-mini-btn icon-only danger',
-          type: 'button',
-          title: 'Delete button',
-          on: { click: () => { man.draft.buttons.splice(idx, 1); man.buttonsTouched = true; this._renderManual(); } },
-        }, icon('mdi:delete-outline')),
-      );
-      row.append(mainLine);
-
-      if (isLearning) {
-        row.append(h('div', {
-          class: 'ui-meta',
-          style: { color: 'var(--c-accent)' },
-          text: `Listening on ${bridge?.name || 'IR bridge'}… aim your remote and press ${btn.label}.`,
-        }));
-      }
-
-      if (man.iconPickerBtnId === btn.id) {
-        const icGrid = h('div', { class: 'ir-icon-grid' });
-        for (const icName of QUICK_ICONS) {
-          icGrid.append(h('button', {
-            type: 'button',
-            class: 'ir-icon-pick',
-            title: icName,
-            dataset: { selected: String(btn.icon === icName) },
-            on: { click: () => { btn.icon = icName; man.buttonsTouched = true; man.iconPickerBtnId = null; this._renderManual(); } },
-          }, icon(icName)));
-        }
-        const customIc = h('input', {
-          class: 'ir-inline-input',
-          type: 'text',
-          value: btn.icon || '',
-          placeholder: 'mdi:custom-icon',
-          on: { change: (ev) => { const v = ev.target.value.trim(); if (v.startsWith('mdi:')) { btn.icon = v; man.buttonsTouched = true; this._renderManual(); } } },
-        });
-        row.append(h('div', { class: 'ir-code-drawer' }, icGrid, customIc));
-      }
-
-      if (man.expandedCodeBtnId === btn.id) {
-        const codeTa = h('textarea', {
-          class: 'ir-textarea',
-          rows: 2,
-          placeholder: 'Tuya/SmartIR base64, Pronto hex (0000 ...), or raw timings [9000, -4500, ...]',
-          value: serializeSignalForInput(btn.signal),
-        });
-        const repInput = h('input', {
-          class: 'ir-input',
-          type: 'number',
-          min: 1,
-          max: 10,
-          value: String(btn.repeats || 1),
-          on: { change: (ev) => { btn.repeats = Math.max(1, Math.min(10, Number(ev.target.value) || 1)); } },
-        });
-        const subInput = h('input', {
-          class: 'ir-input',
-          type: 'text',
-          value: btn.sublabel || '',
-          placeholder: 'Optional tooltip hint (e.g. Heat / ECO)',
-          on: { input: (ev) => { btn.sublabel = ev.target.value; } },
-        });
-        row.append(
+      if (man.showJson) {
+        const cleanForExport = deepClone(man.draft);
+        delete cleanForExport._imgMeta;
+        const jsonTa = h('textarea', { class: 'ir-textarea', rows: 6, value: JSON.stringify(cleanForExport, null, 2) });
+        rightCol.append(
           h('div', { class: 'ir-code-drawer' },
-            h('div', { class: 'ui-meta', text: `Signal: ${signalSummary(btn.signal)}` }),
-            codeTa,
-            h('div', { class: 'ir-field-grid' },
-              h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Hint / sublabel' }), subInput),
-              h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Send repeats' }), repInput),
-            ),
+            h('div', { class: 'ui-meta', text: 'Export or paste a complete remote JSON definition.' }),
+            jsonTa,
             h('div', { class: 'ir-row-actions' },
               h('button', {
                 class: 'ir-mini-btn active',
                 type: 'button',
                 on: {
                   click: () => {
-                    btn.signal = parseManualCodeInput(codeTa.value, btn.signal);
-                    man.buttonsTouched = true;
-                    man.expandedCodeBtnId = null;
-                    this._renderManual();
+                    try {
+                      const parsed = JSON.parse(jsonTa.value);
+                      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.buttons)) throw new Error('JSON must include a buttons array.');
+                      man.draft = { ...man.draft, ...parsed, id: man.draft.id || parsed.id };
+                      man.buttonsTouched = true;
+                      man.showJson = false;
+                      man.error = '';
+                      this._renderManual();
+                    } catch (err) {
+                      man.error = `Invalid JSON: ${err.message}`;
+                      this._renderManual();
+                    }
                   },
                 },
-              }, 'Save code'),
-              btn.signal
-                ? h('button', { class: 'ir-mini-btn danger', type: 'button', on: { click: () => { btn.signal = null; man.expandedCodeBtnId = null; this._renderManual(); } } }, 'Clear code')
-                : null,
+              }, 'Apply JSON'),
+              h('button', {
+                class: 'ir-mini-btn',
+                type: 'button',
+                on: { click: async () => { const ok = await copyTextSafe(jsonTa.value); toast(this, ok ? 'Copied remote JSON' : 'Select and copy above'); } },
+              }, icon('mdi:content-copy'), 'Copy'),
             ),
           ),
         );
       }
 
-      list.append(row);
-    });
-    rightCol.append(list);
+      const list = h('div', { class: 'ir-btn-list' });
+      (man.draft.buttons || []).forEach((btn, idx) => {
+        const isLearning = man.learningBtnId === btn.id;
+        const moveRow = (dir) => {
+          const target = idx + dir;
+          if (target < 0 || target >= man.draft.buttons.length) return;
+          const arr = man.draft.buttons;
+          [arr[idx], arr[target]] = [arr[target], arr[idx]];
+          man.buttonsTouched = true;
+          this._renderManual();
+        };
 
-    body.append(h('div', { class: 'ir-manual-layout' }, leftCol, rightCol));
+        if (btn.kind === 'divider') {
+          list.append(
+            h('div', { class: 'ir-btn-row' },
+              h('div', { class: 'ir-btn-row-head' },
+                h('span', { class: 'ui-meta', text: 'Divider' }),
+                h('input', { class: 'ir-inline-input', type: 'text', value: btn.label || '', on: { input: (ev) => { btn.label = ev.target.value; man.buttonsTouched = true; syncPreview(); } } }),
+                h('button', { class: 'ir-mini-btn icon-only', type: 'button', disabled: idx === 0, on: { click: () => moveRow(-1) } }, icon('mdi:chevron-up')),
+                h('button', { class: 'ir-mini-btn icon-only', type: 'button', disabled: idx === man.draft.buttons.length - 1, on: { click: () => moveRow(1) } }, icon('mdi:chevron-down')),
+                h('button', { class: 'ir-mini-btn icon-only danger', type: 'button', on: { click: () => { man.draft.buttons.splice(idx, 1); man.buttonsTouched = true; this._renderManual(); } } }, icon('mdi:delete-outline')),
+              ),
+            ),
+          );
+          return;
+        }
+
+        const row = h('div', { class: 'ir-btn-row', dataset: { learning: String(isLearning) } });
+        const learned = Boolean(btn.signal);
+        const isFull = (btn.span || 1) >= cols;
+
+        // Clean 2-row card layout that never overflows on 375px iPhone screens!
+        row.append(
+          h('div', { class: 'ir-btn-row-head' },
+            h('button', {
+              class: `ir-mini-btn icon-only${man.iconPickerBtnId === btn.id ? ' active' : ''}`,
+              type: 'button',
+              title: 'Choose icon',
+              on: { click: () => { man.iconPickerBtnId = man.iconPickerBtnId === btn.id ? null : btn.id; this._renderManual(); } },
+            }, icon(btn.icon || 'mdi:gesture-tap-button')),
+            h('input', {
+              class: 'ir-inline-input',
+              type: 'text',
+              value: btn.label || '',
+              placeholder: 'Button label',
+              on: { input: (ev) => { btn.label = ev.target.value; man.buttonsTouched = true; syncPreview(); } },
+            }),
+            h('button', {
+              class: 'ir-mini-btn icon-only danger',
+              type: 'button',
+              title: 'Delete button',
+              on: { click: () => { man.draft.buttons.splice(idx, 1); man.buttonsTouched = true; this._renderManual(); } },
+            }, icon('mdi:delete-outline')),
+          ),
+          h('div', { class: 'ir-btn-row-tools' },
+            isLearning
+              ? h('button', {
+                  class: 'ir-mini-btn active',
+                  type: 'button',
+                  on: { click: () => { this._cancelActiveLearn(bridge?.bridge_id); man.learningBtnId = null; this._renderManual(); } },
+                }, icon('mdi:close'), 'Cancel')
+              : h('button', {
+                  class: `ir-mini-btn${learned ? '' : ' active'}`,
+                  type: 'button',
+                  disabled: !bridge?.online || Boolean(man.learningBtnId),
+                  on: {
+                    click: async () => {
+                      man.learningBtnId = btn.id;
+                      man.error = '';
+                      this._renderManual();
+                      try {
+                        const sig = await this._runLearn(bridge.bridge_id, { remoteDevice: man.draft.name || 'ir_remote', remoteCommand: btn.id });
+                        if (sig) { btn.signal = sig; man.buttonsTouched = true; toast(this, `Learned ${btn.label}`); }
+                      } catch (err) {
+                        if (err?.code !== 'cancelled') man.error = err?.message || `Failed to learn ${btn.label}.`;
+                      }
+                      man.learningBtnId = null;
+                      this._renderManual();
+                    },
+                  },
+                }, icon(learned ? 'mdi:check-circle' : 'mdi:access-point-network'), learned ? 'Re-learn' : 'Learn'),
+            h('button', {
+              class: 'ir-mini-btn',
+              type: 'button',
+              disabled: !learned || !bridge?.online,
+              on: {
+                click: async () => {
+                  try {
+                    await this._hass.callWS({ type: 'rf_dashboard/ir/send', bridge_id: bridge.bridge_id, signal: btn.signal, repeats: btn.repeats || 1 });
+                    toast(this, `Sent ${btn.label}`);
+                  } catch (err) {
+                    man.error = err?.message || `Failed to test ${btn.label}.`;
+                    this._renderManual();
+                  }
+                },
+              },
+            }, icon('mdi:send'), 'Test'),
+            h('button', {
+              class: `ir-mini-btn${isFull ? ' active' : ''}`,
+              type: 'button',
+              title: 'Toggle full-width key',
+              text: isFull ? 'Full' : '1×',
+              on: { click: () => { btn.span = isFull ? 1 : cols; man.buttonsTouched = true; this._renderManual(); } },
+            }),
+            h('button', {
+              class: `ir-mini-btn icon-only${btn.tone === 'accent' ? ' active' : ''}`,
+              type: 'button',
+              title: 'Accent highlight',
+              on: { click: () => { btn.tone = btn.tone === 'accent' ? 'default' : 'accent'; man.buttonsTouched = true; this._renderManual(); } },
+            }, icon('mdi:palette-outline')),
+            h('button', {
+              class: `ir-mini-btn icon-only${man.expandedCodeBtnId === btn.id ? ' active' : ''}`,
+              type: 'button',
+              title: 'Edit raw IR code & options',
+              on: { click: () => { man.expandedCodeBtnId = man.expandedCodeBtnId === btn.id ? null : btn.id; this._renderManual(); } },
+            }, icon('mdi:code-tags')),
+            h('button', { class: 'ir-mini-btn icon-only', type: 'button', disabled: idx === 0, title: 'Move up', on: { click: () => moveRow(-1) } }, icon('mdi:chevron-up')),
+            h('button', { class: 'ir-mini-btn icon-only', type: 'button', disabled: idx === man.draft.buttons.length - 1, title: 'Move down', on: { click: () => moveRow(1) } }, icon('mdi:chevron-down')),
+          ),
+        );
+
+        if (isLearning) {
+          row.append(h('div', { class: 'ui-meta', style: { color: 'var(--c-accent)' }, text: `Listening on ${bridge?.name || 'IR bridge'}… aim your remote and press ${btn.label}.` }));
+        }
+
+        if (man.iconPickerBtnId === btn.id) {
+          const icGrid = h('div', { class: 'ir-icon-grid' });
+          for (const icName of QUICK_ICONS) {
+            icGrid.append(h('button', {
+              type: 'button',
+              class: 'ir-icon-pick',
+              title: icName,
+              dataset: { selected: String(btn.icon === icName) },
+              on: { click: () => { btn.icon = icName; man.buttonsTouched = true; man.iconPickerBtnId = null; this._renderManual(); } },
+            }, icon(icName)));
+          }
+          const customIc = h('input', {
+            class: 'ir-inline-input',
+            type: 'text',
+            value: btn.icon || '',
+            placeholder: 'mdi:custom-icon',
+            on: { change: (ev) => { const v = ev.target.value.trim(); if (v.startsWith('mdi:')) { btn.icon = v; man.buttonsTouched = true; this._renderManual(); } } },
+          });
+          row.append(h('div', { class: 'ir-code-drawer' }, icGrid, customIc));
+        }
+
+        if (man.expandedCodeBtnId === btn.id) {
+          const codeTa = h('textarea', {
+            class: 'ir-textarea',
+            rows: 2,
+            placeholder: 'Tuya/SmartIR base64, Pronto hex (0000 ...), or raw timings [9000, -4500, ...]',
+            value: serializeSignalForInput(btn.signal),
+          });
+          const repInput = h('input', { class: 'ir-input', type: 'number', min: 1, max: 10, value: String(btn.repeats || 1), on: { change: (ev) => { btn.repeats = Math.max(1, Math.min(10, Number(ev.target.value) || 1)); } } });
+          const subInput = h('input', { class: 'ir-input', type: 'text', value: btn.sublabel || '', placeholder: 'Optional hint (e.g. Heat / ECO)', on: { input: (ev) => { btn.sublabel = ev.target.value; } } });
+          row.append(
+            h('div', { class: 'ir-code-drawer' },
+              h('div', { class: 'ui-meta', text: `Signal: ${signalSummary(btn.signal)}` }),
+              codeTa,
+              h('div', { class: 'ir-field-grid' },
+                h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Hint / sublabel' }), subInput),
+                h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Send repeats' }), repInput),
+              ),
+              h('div', { class: 'ir-row-actions' },
+                h('button', {
+                  class: 'ir-mini-btn active',
+                  type: 'button',
+                  on: { click: () => { btn.signal = parseManualCodeInput(codeTa.value, btn.signal); man.buttonsTouched = true; man.expandedCodeBtnId = null; this._renderManual(); } },
+                }, 'Save code'),
+                btn.signal ? h('button', { class: 'ir-mini-btn danger', type: 'button', on: { click: () => { btn.signal = null; man.expandedCodeBtnId = null; this._renderManual(); } } }, 'Clear code') : null,
+              ),
+            ),
+          );
+        }
+
+        list.append(row);
+      });
+      rightCol.append(list);
+      return rightCol;
+    };
+
+    const buildSettingsColumn = (includePreview) => {
+      const appearance = this._buildAppearanceControl(
+        man.draft,
+        () => this._renderManual(),
+        (msg) => { man.error = msg; this._renderManual(); },
+      );
+
+      const bridgeSel = h('select', { class: 'ir-select', on: { change: (ev) => { man.draft.bridge_id = ev.target.value; this._renderManual(); } } });
+      if (!this._bridges.length) {
+        bridgeSel.append(h('option', { value: '', text: 'No IR bridge available' }));
+      } else {
+        for (const b of this._bridges) {
+          const o = h('option', { value: b.bridge_id, text: `${b.name}${b.online ? '' : ' (Offline)'}` });
+          if (b.bridge_id === man.draft.bridge_id) o.selected = true;
+          bridgeSel.append(o);
+        }
+      }
+
+      const swatches = h('div', { class: 'ir-swatches' });
+      for (const sw of this._accents) {
+        swatches.append(h('button', {
+          type: 'button',
+          class: 'ir-swatch',
+          title: sw.label,
+          style: { background: sw.color },
+          dataset: { selected: String(man.draft.accent === sw.color) },
+          on: { click: () => { man.draft.accent = sw.color; this._renderManual(); } },
+        }));
+      }
+
+      const settingsBox = h('div', { class: 'ir-manual-settings' },
+        h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'IR bridge' }), bridgeSel),
+        h('div', { class: 'ir-field-grid' },
+          h('div', { class: 'ir-field' },
+            h('label', { class: 'ir-label', text: 'Keypad columns' }),
+            h('select', { class: 'ir-select', on: { change: (ev) => { man.draft.columns = Number(ev.target.value); this._renderManual(); } } },
+              ...[2, 3].map((c) => { const o = h('option', { value: String(c), text: `${c} columns` }); if (cols === c) o.selected = true; return o; }),
+            ),
+          ),
+          h('div', { class: 'ir-field' },
+            h('label', { class: 'ir-label', text: 'Keypad frame' }),
+            h('select', { class: 'ir-select', on: { change: (ev) => { man.draft.chassis = ev.target.value; this._renderManual(); } } },
+              ...[['handset', 'Handset'], ['compact', 'Compact pad'], ['grid', 'Minimal grid']].map(([v, l]) => { const o = h('option', { value: v, text: l }); if ((man.draft.chassis || 'handset') === v) o.selected = true; return o; }),
+            ),
+          ),
+        ),
+        h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Accent color' }), swatches),
+        h('div', { class: 'ir-toggle-row' },
+          h('span', { class: 'ui-meta', text: 'Show bridge temp & humidity' }),
+          h('input', { type: 'checkbox', class: 'ui-switch', checked: man.draft.show_bridge_sensors !== false, attrs: { role: 'switch' }, on: { change: (ev) => { man.draft.show_bridge_sensors = ev.target.checked; this._renderManual(); } } }),
+        ),
+        h('div', { class: 'ir-toggle-row' },
+          h('span', { class: 'ui-meta', text: 'Create HA button entities' }),
+          h('input', { type: 'checkbox', class: 'ui-switch', checked: Boolean(man.draft.expose_entities), attrs: { role: 'switch' }, on: { change: (ev) => { man.draft.expose_entities = ev.target.checked; } } }),
+        ),
+      );
+
+      return h('div', { class: 'ir-manual-left' }, includePreview ? preview : null, appearance, settingsBox);
+    };
+
+    const handleLibraryImport = (libDev, chosenButtons, mode) => {
+      const dt = this._deviceTypeById(libDev.device_type);
+      const imported = chosenButtons.map((b, idx) => ({
+        id: b.id || newBtnId(),
+        kind: 'button',
+        label: b.label,
+        sublabel: '',
+        icon: b.icon || 'mdi:gesture-tap-button',
+        span: idx === 0 && /power/i.test(b.label) ? (man.draft.columns || dt.default_columns || 2) : 1,
+        tone: /power/i.test(b.label) ? 'accent' : 'default',
+        repeats: 1,
+        signal: deepClone(b.signal),
+      }));
+
+      if (mode === 'replace') {
+        man.draft.buttons = imported;
+        if (man.draft.device_type === 'custom' && libDev.device_type !== 'custom') {
+          man.draft.device_type = dt.id;
+          man.draft.category = dt.id;
+          man.draft.icon = dt.icon;
+          man.draft.accent = dt.accent;
+          man.draft.columns = dt.default_columns || 2;
+        }
+      } else {
+        man.draft.buttons = [...(man.draft.buttons || []), ...imported];
+      }
+
+      if (!man.draft.name?.trim()) {
+        man.draft.name = `${libDev.brand} ${libDev.model}`.trim();
+      }
+      man.buttonsTouched = true;
+      man.lib.selectedDevice = null;
+      man.activeTab = 'build';
+      toast(this, `Imported ${imported.length} button${imported.length === 1 ? '' : 's'} from ${libDev.brand} ${libDev.model}`);
+      this._renderManual();
+    };
+
+    // Mobile "Preview" tab
+    if (compact && activeTab === 'preview') {
+      body.append(
+        h('p', { class: 'ui-meta', text: 'Tap any learned button below to test your virtual remote live.' }),
+        preview,
+      );
+    } else if (compact && activeTab === 'library') {
+      body.append(this._renderLibraryBrowser(man.lib, bridge, {
+        onImport: handleLibraryImport,
+        onStateChange: () => this._renderManual(),
+      }));
+    } else {
+      // Top Identity Bar: Device Type (first, with icons!) | Remote Name | Room
+      const dtPicker = this._createDeviceTypePicker(dlg, man.draft.device_type, (dt) => {
+        man.draft.device_type = dt.id;
+        man.draft.category = dt.id;
+        man.draft.icon = dt.icon;
+        man.draft.accent = dt.accent;
+        man.draft.columns = dt.default_columns || 2;
+        man.draft.chassis = dt.default_chassis || 'handset';
+        man.lib.deviceType = dt.id === 'custom' ? 'all' : dt.id;
+        man.lib.result = null;
+        const anyLearned = (man.draft.buttons || []).some((b) => Boolean(b.signal));
+        if (!anyLearned && !man.buttonsTouched) {
+          man.draft.buttons = this._suggestedButtonsFor(dt.id);
+          man.offerSuggestedFor = null;
+        } else if (dt.id !== 'custom') {
+          man.offerSuggestedFor = dt;
+        }
+        this._renderManual();
+      });
+
+      const nameInput = h('input', {
+        class: 'ir-input',
+        type: 'text',
+        value: man.draft.name || '',
+        placeholder: `e.g. ${man.draft.area ? `${man.draft.area} ` : ''}${curType.name.split('/')[0].trim()}`,
+        on: { input: (ev) => { man.draft.name = ev.target.value; man.error = ''; syncPreview(); } },
+      });
+
+      const areaInput = h('input', {
+        class: 'ir-input',
+        type: 'text',
+        value: man.draft.area || '',
+        placeholder: 'e.g. Living Room',
+        on: { input: (ev) => { man.draft.area = ev.target.value; syncPreview(); } },
+      });
+
+      body.append(
+        h('div', { class: 'ir-manual-top' },
+          h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Device type' }), dtPicker),
+          h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Remote name' }), nameInput),
+          h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Room' }), areaInput),
+        ),
+      );
+
+      if (man.offerSuggestedFor) {
+        const dt = man.offerSuggestedFor;
+        body.append(
+          h('div', { class: 'ir-suggest-banner' },
+            h('span', { text: `Replace buttons with standard ${dt.name} keys?` }),
+            h('div', { class: 'ir-row-actions' },
+              h('button', { class: 'ir-mini-btn active', type: 'button', on: { click: () => { man.draft.buttons = this._suggestedButtonsFor(dt.id); man.offerSuggestedFor = null; this._renderManual(); } } }, 'Load suggested'),
+              h('button', { class: 'ir-mini-btn', type: 'button', on: { click: () => { man.offerSuggestedFor = null; this._renderManual(); } } }, 'Keep mine'),
+            ),
+          ),
+        );
+      }
+
+      if (compact) {
+        // Mobile Build view: clean single-column vertical flow (zero horizontal scroll!)
+        body.append(buildSettingsColumn(false), buildButtonsWorkbench());
+      } else {
+        // Desktop split pane: Left = sticky Preview + Settings, Right = Buttons OR IR Library
+        const rightPane = activeTab === 'library'
+          ? this._renderLibraryBrowser(man.lib, bridge, { onImport: handleLibraryImport, onStateChange: () => this._renderManual() })
+          : buildButtonsWorkbench();
+        body.append(h('div', { class: 'ir-manual-layout' }, buildSettingsColumn(true), rightPane));
+      }
+    }
 
     const saveManual = async (deploy) => {
       if (!man.draft.name?.trim()) {
-        man.error = 'Give your remote a name at the top before saving.';
+        man.activeTab = 'build';
+        man.error = 'Give your remote a name before saving.';
         this._renderManual();
         return;
       }
@@ -3045,12 +3587,12 @@ class IrDashboardCard extends HTMLElement {
     const foot = h('div', { class: 'ir-dlg-foot' },
       h('button', { class: 'ui-btn', type: 'button', on: { click: () => dlg.close() } }, 'Cancel'),
       h('div', { class: 'ir-dlg-foot-r' },
-        h('button', { class: 'ui-btn', type: 'button', disabled: man.saving || Boolean(man.learningBtnId), on: { click: () => saveManual(false) } }, 'Save draft'),
-        h('button', { class: 'ui-btn ui-btn-primary', type: 'button', disabled: man.saving || Boolean(man.learningBtnId), on: { click: () => saveManual(true) } }, icon('mdi:check'), man.isEdit ? 'Save & deploy' : 'Deploy to IR tab'),
+        h('button', { class: 'ui-btn', type: 'button', disabled: man.saving || Boolean(man.learningBtnId), on: { click: () => saveManual(false) } }, 'Draft'),
+        h('button', { class: 'ui-btn ui-btn-primary', type: 'button', disabled: man.saving || Boolean(man.learningBtnId), on: { click: () => saveManual(true) } }, icon('mdi:check'), man.isEdit ? 'Save' : 'Deploy'),
       ),
     );
 
-    dlg.append(head, body, foot);
+    dlg.append(head, subbar, body, foot);
   }
 
   // -------------------------------------------------------------------------
@@ -3081,20 +3623,18 @@ class IrDashboardCard extends HTMLElement {
     const btn = (qt.remote.buttons || []).find((b) => b.id === qt.buttonId);
     const bridge = this._bridgeById(qt.remote.bridge_id) || this._bridges[0] || null;
 
-    const head = h('div', { class: 'ir-dlg-head' },
-      h('div', { class: 'ir-dlg-head-l' }, icon(btn?.icon || 'mdi:remote'), h('h2', { class: 'ir-dlg-title', text: `Teach ${btn?.label || 'button'}` })),
-      h('button', { class: 'ir-close-btn', type: 'button', on: { click: () => dlg.close() } }, icon('mdi:close')),
+    dlg.append(
+      h('div', { class: 'ir-dlg-head' },
+        h('div', { class: 'ir-dlg-head-l' }, icon(btn?.icon || 'mdi:remote'), h('h2', { class: 'ir-dlg-title', text: `Teach ${btn?.label || 'button'}` })),
+        h('button', { class: 'ir-close-btn', type: 'button', on: { click: () => dlg.close() } }, icon('mdi:close')),
+      ),
     );
 
     const body = h('div', { class: 'ir-dlg-body' });
     if (qt.error) body.append(h('div', { class: 'ir-error-banner', text: qt.error }));
 
     const start = async () => {
-      if (!bridge?.online) {
-        qt.error = 'Assigned IR bridge is offline.';
-        this._renderQuickTeach();
-        return;
-      }
+      if (!bridge?.online) { qt.error = 'Assigned IR bridge is offline.'; this._renderQuickTeach(); return; }
       qt.listening = true;
       qt.error = '';
       this._renderQuickTeach();
@@ -3138,12 +3678,8 @@ class IrDashboardCard extends HTMLElement {
               disabled: !bridge?.online,
               on: {
                 click: async () => {
-                  try {
-                    await this._hass.callWS({ type: 'rf_dashboard/ir/send', bridge_id: bridge.bridge_id, signal: qt.signal });
-                    qt.status = `Sent test signal via ${bridge.name}`;
-                  } catch (err) {
-                    qt.error = err?.message || 'Test failed.';
-                  }
+                  try { await this._hass.callWS({ type: 'rf_dashboard/ir/send', bridge_id: bridge.bridge_id, signal: qt.signal }); qt.status = `Sent test signal via ${bridge.name}`; }
+                  catch (err) { qt.error = err?.message || 'Test failed.'; }
                   this._renderQuickTeach();
                 },
               },
@@ -3178,8 +3714,7 @@ class IrDashboardCard extends HTMLElement {
         },
       }, 'Save button'),
     );
-
-    dlg.append(head, body, foot);
+    dlg.append(body, foot);
   }
 
   // -------------------------------------------------------------------------
@@ -3199,9 +3734,11 @@ class IrDashboardCard extends HTMLElement {
     const dlg = this._snifferDlg;
     clear(dlg);
 
-    const head = h('div', { class: 'ir-dlg-head' },
-      h('div', { class: 'ir-dlg-head-l' }, icon('mdi:radar'), h('h2', { class: 'ir-dlg-title', text: `Test ${sn.bridge.name}` })),
-      h('button', { class: 'ir-close-btn', type: 'button', on: { click: () => dlg.close() } }, icon('mdi:close')),
+    dlg.append(
+      h('div', { class: 'ir-dlg-head' },
+        h('div', { class: 'ir-dlg-head-l' }, icon('mdi:radar'), h('h2', { class: 'ir-dlg-title', text: `Test ${sn.bridge.name}` })),
+        h('button', { class: 'ir-close-btn', type: 'button', on: { click: () => dlg.close() } }, icon('mdi:close')),
+      ),
     );
 
     const body = h('div', { class: 'ir-dlg-body' });
@@ -3249,12 +3786,8 @@ class IrDashboardCard extends HTMLElement {
                 type: 'button',
                 on: {
                   click: async () => {
-                    try {
-                      await this._hass.callWS({ type: 'rf_dashboard/ir/send', bridge_id: sn.bridge.bridge_id, signal: sn.signal });
-                      sn.status = 'Replayed signal cleanly.';
-                    } catch (err) {
-                      sn.error = err?.message || 'Replay failed.';
-                    }
+                    try { await this._hass.callWS({ type: 'rf_dashboard/ir/send', bridge_id: sn.bridge.bridge_id, signal: sn.signal }); sn.status = 'Replayed signal cleanly.'; }
+                    catch (err) { sn.error = err?.message || 'Replay failed.'; }
                     this._renderSniffer();
                   },
                 },
@@ -3270,11 +3803,7 @@ class IrDashboardCard extends HTMLElement {
             sn.status ? h('div', { class: 'ui-sub', text: sn.status }) : null,
             h('pre', { class: 'ir-code-pre', text: raw }),
             h('div', { class: 'ir-row-actions' },
-              h('button', {
-                class: 'ir-mini-btn',
-                type: 'button',
-                on: { click: async () => { const ok = await copyTextSafe(raw); toast(this, ok ? 'Copied IR code' : 'Select and copy the code above'); } },
-              }, icon('mdi:content-copy'), 'Copy code'),
+              h('button', { class: 'ir-mini-btn', type: 'button', on: { click: async () => { const ok = await copyTextSafe(raw); toast(this, ok ? 'Copied IR code' : 'Select and copy above'); } } }, icon('mdi:content-copy'), 'Copy code'),
             ),
           ),
         );
@@ -3285,7 +3814,7 @@ class IrDashboardCard extends HTMLElement {
       h('span', { class: 'ui-meta', text: ADAPTER_LABELS[sn.bridge.adapter] || sn.bridge.adapter }),
       h('button', { class: 'ui-btn', type: 'button', on: { click: () => dlg.close() } }, 'Done'),
     );
-    dlg.append(head, body, foot);
+    dlg.append(body, foot);
   }
 
   // -------------------------------------------------------------------------
@@ -3333,21 +3862,15 @@ class IrDashboardCard extends HTMLElement {
         h('button', { class: 'ir-close-btn', type: 'button', on: { click: () => dlg.close() } }, icon('mdi:close')),
       ),
       h('div', { class: 'ir-dlg-body' },
-        h('div', { class: 'ir-field' },
-          h('label', { class: 'ir-label', text: 'Add this card to any Home Assistant dashboard' }),
-          h('pre', { class: 'ir-code-pre', text: yaml }),
-        ),
-        h('div', { class: 'ir-field' },
-          h('label', { class: 'ir-label', text: 'Call from an automation or script' }),
-          h('pre', { class: 'ir-code-pre', text: svcYaml }),
-        ),
+        h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Add this card to any Home Assistant dashboard' }), h('pre', { class: 'ir-code-pre', text: yaml })),
+        h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Call from an automation or script' }), h('pre', { class: 'ir-code-pre', text: svcYaml })),
       ),
       h('div', { class: 'ir-dlg-foot' },
         h('button', { class: 'ui-btn', type: 'button', on: { click: () => dlg.close() } }, 'Close'),
         h('button', {
           class: 'ui-btn ui-btn-primary',
           type: 'button',
-          on: { click: async () => { const ok = await copyTextSafe(yaml); toast(this, ok ? 'Copied card YAML' : 'Select and copy the YAML above'); } },
+          on: { click: async () => { const ok = await copyTextSafe(yaml); toast(this, ok ? 'Copied card YAML' : 'Select and copy above'); } },
         }, icon('mdi:content-copy'), 'Copy card YAML'),
       ),
     );
@@ -3364,6 +3887,6 @@ if (!window.customCards.some((c) => c.type === CARD_TAG)) {
   window.customCards.push({
     type: CARD_TAG,
     name: 'IR Dashboard',
-    description: 'Bridge-agnostic IR remote manager, guided learning wizard, manual builder, and virtual remotes.',
+    description: 'Bridge-agnostic IR remote manager, guided learning wizard, manual builder, local IR code library, and virtual remotes.',
   });
 }
