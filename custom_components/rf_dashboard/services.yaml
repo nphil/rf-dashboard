@@ -1,0 +1,53 @@
+send_ir:
+  name: Send IR command
+  description: Transmit a learned button from a virtual IR remote via its configured IR bridge.
+  fields:
+    remote_id:
+      name: Remote ID
+      description: Identifier of the saved virtual remote (for example rem_dreo_heater).
+      required: true
+      selector:
+        text:
+    button_id:
+      name: Button ID
+      description: Identifier of the button on that virtual remote (for example power or level_up).
+      required: true
+      selector:
+        text:
+    bridge_id:
+      name: Override IR bridge
+      description: Optional IR bridge ID to transmit from instead of the remote's default bridge.
+      required: false
+      selector:
+        text:
+    repeats:
+      name: Repeats
+      description: Number of times to transmit the command (1 to 10).
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: box
+
+learn_ir:
+  name: Learn IR command
+  description: Put an IR bridge into learning mode and return the captured IR signal.
+  fields:
+    bridge_id:
+      name: IR bridge ID
+      description: Discovered IR bridge device ID. Leave blank to use the first available bridge.
+      required: false
+      selector:
+        text:
+    timeout:
+      name: Timeout
+      description: Seconds to wait for a button press before cancelling.
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 60
+          step: 1
+          unit_of_measurement: s

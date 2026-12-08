@@ -1,0 +1,6 @@
+{
+  "services": {
+    "send_ir": "mdi:remote",
+    "learn_ir": "mdi:access-point-network"
+  }
+}

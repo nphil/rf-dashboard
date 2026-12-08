@@ -1,0 +1,1093 @@
+// Virtual IR Remote Card — standalone Lovelace card & embedded preview/controller.
+// Zero-dependency ES module + Shadow DOM. Shares visual tokens with ./rf-dashboard-ui.js
+// and adopts the tactile hardware-authentic craft of OpenGarden & Kibble cards.
+
+const CARD_TAG = 'ir-remote-card';
+const VERSION_QUERY = new URL(import.meta.url).search;
+let uiPromise = null;
+
+function loadUi() {
+  if (!uiPromise) {
+    uiPromise = import(new URL(`./rf-dashboard-ui.js${VERSION_QUERY}`, import.meta.url).href).catch((err) => {
+      uiPromise = null;
+      throw err;
+    });
+  }
+  return uiPromise;
+}
+
+function escapeText(value) {
+  return String(value ?? '');
+}
+
+function formatRelative(iso) {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (diffSec < 8) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const mins = Math.round(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.round(hrs / 24)}d ago`;
+}
+
+function countLearned(remote) {
+  const buttons = (remote?.buttons || []).filter((b) => b.kind !== 'divider');
+  const learned = buttons.filter((b) => Boolean(b.signal)).length;
+  return { total: buttons.length, learned };
+}
+
+const REMOTE_CSS = `
+:host {
+  display: block;
+  container-type: inline-size;
+  --ir-accent: #E87B35;
+  --ir-accent-ink: #ffffff;
+  --ir-surface: var(--ha-card-background, var(--card-background-color, #1c1f24));
+  --ir-ink: var(--primary-text-color, #eef1f5);
+  --ir-muted: var(--secondary-text-color, #9aa4b2);
+  --ir-line: var(--divider-color, rgba(128, 128, 128, 0.2));
+  --ir-ok: var(--success-color, #3fa76a);
+  --ir-err: var(--error-color, #e5484d);
+  --ir-radius: var(--restore-card-border-radius, var(--ha-card-border-radius, 16px));
+  font-family: var(--ha-font-family-body, Roboto, "Noto Sans", system-ui, sans-serif);
+  color: var(--ir-ink);
+  -webkit-font-smoothing: antialiased;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+button { font-family: inherit; }
+ha-icon { display: inline-flex; flex: none; }
+:focus-visible { outline: 2px solid var(--ir-accent); outline-offset: 2px; }
+
+.ir-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: var(--ir-radius);
+  background: var(--ir-surface);
+  border: var(--restore-card-border-width, var(--ha-card-border-width, 1px)) solid var(--ha-card-border-color, var(--ir-line));
+  box-shadow: var(--restore-card-box-shadow, var(--ha-card-box-shadow, none));
+  min-width: 0;
+  height: 100%;
+}
+:host([embedded="plain"]) .ir-card-wrap {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.ir-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.ir-head-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+.ir-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--ir-accent);
+  background: color-mix(in srgb, var(--ir-accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ir-accent) 24%, transparent);
+}
+.ir-badge ha-icon { --mdc-icon-size: 20px; }
+
+.ir-title-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ir-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ir-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 17px;
+  color: var(--ir-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.ir-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ir-ok);
+  flex: none;
+}
+.ir-dot[data-online="false"] {
+  background: var(--ir-err);
+}
+.ir-draft-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: var(--warning-color, #d97706);
+  background: color-mix(in srgb, var(--warning-color, #d97706) 15%, transparent);
+}
+
+.ir-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  position: relative;
+}
+.ir-icon-btn {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 11%, transparent);
+  background: color-mix(in srgb, var(--ir-ink) 4%, transparent);
+  color: var(--ir-muted);
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.ir-icon-btn ha-icon { --mdc-icon-size: 18px; }
+.ir-icon-btn:hover {
+  color: var(--ir-ink);
+  background: color-mix(in srgb, var(--ir-ink) 9%, transparent);
+}
+
+/* Action popover menu */
+.ir-menu {
+  position: absolute;
+  top: 40px;
+  right: 0;
+  z-index: 20;
+  min-width: 192px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--ha-dialog-surface-background, var(--ir-surface));
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 14%, transparent);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ir-menu-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ir-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 10px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.ir-menu-item ha-icon { --mdc-icon-size: 17px; color: var(--ir-muted); }
+.ir-menu-item:hover { background: color-mix(in srgb, var(--ir-ink) 8%, transparent); }
+.ir-menu-item.danger { color: var(--ir-err); }
+.ir-menu-item.danger ha-icon { color: var(--ir-err); }
+.ir-menu-sep { height: 1px; margin: 4px 6px; background: var(--ir-line); }
+
+/* Handset Stage — inspired by OpenGarden's recessed architectural stage */
+.ir-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 14px 16px;
+  border-radius: 14px;
+  background:
+    radial-gradient(
+      ellipse 78% 50% at 50% 10%,
+      color-mix(in srgb, var(--ir-accent) var(--ir-glow, 7%), transparent),
+      transparent 72%
+    ),
+    var(--soft-recess, color-mix(in srgb, var(--ir-ink) 4%, var(--ir-surface)));
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 8%, transparent);
+  box-shadow: var(--soft-shadow-inset, none);
+  transition: background 220ms ease;
+  flex: 1 1 auto;
+}
+.ir-stage[data-firing="true"] {
+  --ir-glow: 22%;
+}
+
+/* Physical Handset Shell */
+.ir-handset {
+  position: relative;
+  width: 100%;
+  max-width: 248px;
+  border-radius: 26px;
+  padding: 12px 12px 18px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ir-ink) 9%, var(--ir-surface)) 0%,
+    color-mix(in srgb, var(--ir-ink) 4%, var(--ir-surface)) 55%,
+    color-mix(in srgb, var(--ir-ink) 8%, var(--ir-surface)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 14%, transparent);
+  box-shadow:
+    0 12px 26px -12px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.ir-handset[data-cols="3"] {
+  max-width: 296px;
+}
+.ir-handset[data-chassis="compact"] {
+  max-width: 100%;
+  border-radius: 18px;
+  padding: 10px 10px 12px;
+}
+.ir-handset[data-chassis="grid"] {
+  max-width: 100%;
+  border-radius: 14px;
+  padding: 8px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+/* Top IR Emitter Window & Pulse Waves */
+.ir-emitter-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+}
+.ir-handset[data-chassis="grid"] .ir-emitter-bar {
+  height: 8px;
+}
+.ir-lens {
+  position: relative;
+  width: 34px;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #0b0d10 75%, var(--ir-surface));
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 14%, transparent);
+  display: grid;
+  place-items: center;
+}
+.ir-diode {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ir-accent) 45%, #3a1a1a);
+  transition: background 140ms ease, box-shadow 140ms ease;
+}
+.ir-stage[data-firing="true"] .ir-diode {
+  background: var(--ir-accent);
+  box-shadow: 0 0 10px 2px var(--ir-accent);
+}
+.ir-waves {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 54px;
+  height: 20px;
+  pointer-events: none;
+  overflow: visible;
+}
+.ir-wave {
+  fill: none;
+  stroke: var(--ir-accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  opacity: 0;
+}
+.ir-stage[data-firing="true"] .ir-wave-1 {
+  animation: ir-pulse 520ms ease-out 1;
+}
+.ir-stage[data-firing="true"] .ir-wave-2 {
+  animation: ir-pulse 520ms ease-out 110ms 1;
+}
+@keyframes ir-pulse {
+  0% { opacity: 0.9; transform: translateY(3px) scale(0.85); transform-origin: 27px 18px; }
+  100% { opacity: 0; transform: translateY(-4px) scale(1.22); transform-origin: 27px 18px; }
+}
+
+/* Brushed Inner Key Bezel (inspired by the brushed recessed plate on the Dreo remote) */
+.ir-bezel {
+  position: relative;
+  border-radius: 16px;
+  padding: 10px;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--ir-ink) 2.2%, transparent) 0px,
+      color-mix(in srgb, var(--ir-ink) 2.2%, transparent) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    color-mix(in srgb, var(--ir-ink) 6%, var(--ir-surface));
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 11%, transparent);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.14);
+}
+.ir-handset[data-chassis="grid"] .ir-bezel {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+.ir-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ir-divider {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ir-muted);
+}
+.ir-divider::after {
+  content: '';
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--ir-line);
+}
+
+/* Tactile Remote Key */
+.ir-key {
+  position: relative;
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 13%, transparent);
+  background: var(--ir-surface);
+  color: var(--ir-ink);
+  border-radius: 13px;
+  min-height: 50px;
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  text-align: center;
+  box-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.15),
+    inset 0 1px 0 color-mix(in srgb, #ffffff 14%, transparent);
+  transition:
+    transform 110ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    opacity 150ms ease;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.ir-key ha-icon {
+  --mdc-icon-size: 20px;
+  transition: transform 120ms ease, color 150ms ease;
+}
+.ir-key-label {
+  font-size: 11.5px;
+  line-height: 14px;
+  font-weight: 500;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ir-key[data-span="full"] {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  gap: 8px;
+  min-height: 46px;
+  padding: 8px 14px;
+  border-radius: 14px;
+}
+.ir-key[data-span="full"] .ir-key-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.ir-key[data-span="2"]:not([data-span="full"]) {
+  grid-column: span 2;
+}
+
+.ir-key:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ir-accent) 9%, var(--ir-surface));
+  border-color: color-mix(in srgb, var(--ir-accent) 36%, transparent);
+}
+.ir-key:active:not(:disabled) {
+  transform: translateY(1.5px) scale(0.985);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.22);
+}
+
+/* Primary accent key (e.g. Power) */
+.ir-key[data-tone="accent"] {
+  background: color-mix(in srgb, var(--ir-accent) 16%, var(--ir-surface));
+  border-color: color-mix(in srgb, var(--ir-accent) 42%, transparent);
+  color: var(--ir-ink);
+}
+.ir-key[data-tone="accent"] ha-icon {
+  color: var(--ir-accent);
+}
+.ir-key[data-tone="accent"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ir-accent) 24%, var(--ir-surface));
+}
+.ir-key[data-tone="danger"] ha-icon {
+  color: var(--ir-err);
+}
+
+/* Unlearned button state */
+.ir-key[data-learned="false"] {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--ir-ink) 22%, transparent);
+  background: color-mix(in srgb, var(--ir-ink) 2%, transparent);
+  box-shadow: none;
+  color: var(--ir-muted);
+}
+.ir-key[data-learned="false"]:hover:not(:disabled) {
+  border-color: var(--ir-accent);
+  color: var(--ir-ink);
+  background: color-mix(in srgb, var(--ir-accent) 8%, transparent);
+}
+.ir-teach-tag {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ir-accent);
+  opacity: 0.9;
+}
+
+/* Learned checkmark dot in Wizard selection mode */
+.ir-learned-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ir-ok);
+  box-shadow: 0 0 0 2px var(--ir-surface);
+}
+
+/* Active selection ring in Wizard */
+.ir-key[data-selected="true"] {
+  border-style: solid;
+  border-color: var(--ir-accent);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ir-accent) 34%, transparent);
+  color: var(--ir-ink);
+}
+
+/* Sending / Sent feedback */
+.ir-key[data-sending="true"] {
+  border-color: var(--ir-accent);
+  background: color-mix(in srgb, var(--ir-accent) 26%, var(--ir-surface));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ir-accent) 28%, transparent);
+}
+.ir-key[data-sent="true"] {
+  border-color: var(--ir-ok);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ir-ok) 26%, transparent);
+}
+
+/* Handset lower chin (matches Dreo candybar proportion cleanly) */
+.ir-chin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 8px;
+  min-height: 22px;
+  color: color-mix(in srgb, var(--ir-ink) 26%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.ir-handset[data-chassis="compact"] .ir-chin,
+.ir-handset[data-chassis="grid"] .ir-chin {
+  display: none;
+}
+
+/* Footer status bar */
+.ir-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ir-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ir-foot-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ir-foot-status[data-tone="ok"] { color: var(--ir-ok); }
+.ir-foot-status[data-tone="error"] { color: var(--ir-err); }
+.ir-foot-bridge {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ir-ink) 6%, transparent);
+  color: var(--ir-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ir-empty-msg {
+  padding: 20px;
+  text-align: center;
+  color: var(--ir-muted);
+  font-size: 13.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ir-stage[data-firing="true"] .ir-wave-1,
+  .ir-stage[data-firing="true"] .ir-wave-2 {
+    animation: none !important;
+  }
+  .ir-key { transition: none !important; }
+}
+`;
+
+class IrRemoteCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this._config = null;
+    this._hass = null;
+    this._remote = null;
+    this._bridge = null;
+    this._standalone = false;
+    this._mode = 'control'; // 'control' | 'wizard' | 'preview'
+    this._selectedButtonId = null;
+    this._sendingButtonId = null;
+    this._sentButtonId = null;
+    this._firing = false;
+    this._statusText = '';
+    this._statusTone = '';
+    this._menuOpen = false;
+    this._unsub = null;
+    this._loadedOnce = false;
+    this._onDocClick = (ev) => {
+      if (this._menuOpen && !ev.composedPath().includes(this.shadowRoot)) {
+        this._menuOpen = false;
+        this._render();
+      }
+    };
+  }
+
+  setConfig(config) {
+    if (!config || !config.remote_id) {
+      throw new Error('Specify remote_id in ir-remote-card configuration.');
+    }
+    this._config = { ...config };
+    this._standalone = true;
+    this._render();
+    if (this._hass) this._loadStandalone();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (this._standalone && (first || !this._loadedOnce)) {
+      this._loadStandalone();
+    }
+  }
+
+  set data(payload) {
+    this._standalone = false;
+    this._remote = payload?.remote || null;
+    this._bridge = payload?.bridge || null;
+    this._mode = payload?.mode || 'control';
+    this._selectedButtonId = payload?.selectedButtonId || null;
+    this._callbacks = payload?.callbacks || null;
+    if (payload?.hass) this._hass = payload.hass;
+    this._render();
+  }
+
+  getCardSize() {
+    return 5;
+  }
+
+  connectedCallback() {
+    document.addEventListener('click', this._onDocClick);
+    if (this._standalone && this._hass && !this._loadedOnce) {
+      this._loadStandalone();
+    }
+    this._render();
+  }
+
+  disconnectedCallback() {
+    document.removeEventListener('click', this._onDocClick);
+    if (this._unsub) {
+      try { this._unsub(); } catch { /* ignore */ }
+      this._unsub = null;
+    }
+  }
+
+  async _loadStandalone() {
+    if (!this._hass || !this._config?.remote_id) return;
+    this._loadedOnce = true;
+    try {
+      const res = await this._hass.callWS({ type: 'rf_dashboard/ir/list' });
+      this._applyListResult(res);
+      if (!this._unsub && this._hass.connection?.subscribeMessage) {
+        this._unsub = await this._hass.connection.subscribeMessage(
+          (ev) => this._applyListResult(ev),
+          { type: 'rf_dashboard/ir/subscribe' },
+        );
+      }
+    } catch (err) {
+      this._statusText = err?.message || 'Could not load remote';
+      this._statusTone = 'error';
+      this._render();
+    }
+  }
+
+  _applyListResult(res) {
+    const remotes = res?.remotes || [];
+    const bridges = res?.bridges || [];
+    const found = remotes.find((r) => r.id === this._config?.remote_id) || null;
+    this._remote = found;
+    this._bridge = found
+      ? bridges.find((b) => b.bridge_id === found.bridge_id) || bridges[0] || null
+      : null;
+    this._render();
+  }
+
+  async _handleKeyPress(btn) {
+    if (this._mode === 'wizard') {
+      this._callbacks?.onSelectButton?.(btn.id);
+      return;
+    }
+    if (this._mode === 'preview') {
+      if (btn.signal) {
+        await this._transmit(btn);
+      }
+      return;
+    }
+    if (!btn.signal) {
+      if (this._callbacks?.onTeachButton) {
+        this._callbacks.onTeachButton(this._remote, btn);
+      } else {
+        this._statusText = `${btn.label} is not learned yet — teach it from the IR tab`;
+        this._statusTone = '';
+        this._render();
+      }
+      return;
+    }
+    await this._transmit(btn);
+  }
+
+  async _transmit(btn) {
+    if (!this._hass || !this._remote) return;
+    const bridgeId = this._remote.bridge_id || this._bridge?.bridge_id || null;
+    this._sendingButtonId = btn.id;
+    this._firing = true;
+    this._statusText = `Sending ${btn.label}…`;
+    this._statusTone = '';
+    this._render();
+
+    try {
+      const payload = this._mode === 'preview'
+        ? {
+            type: 'rf_dashboard/ir/send',
+            bridge_id: bridgeId,
+            signal: btn.signal,
+            repeats: btn.repeats || 1,
+          }
+        : {
+            type: 'rf_dashboard/ir/send',
+            remote_id: this._remote.id,
+            button_id: btn.id,
+            bridge_id: bridgeId,
+          };
+      await this._hass.callWS(payload);
+      this._sendingButtonId = null;
+      this._sentButtonId = btn.id;
+      this._statusText = `Sent ${btn.label} · just now`;
+      this._statusTone = 'ok';
+      this._render();
+      setTimeout(() => {
+        if (this._sentButtonId === btn.id) {
+          this._sentButtonId = null;
+          this._firing = false;
+          this._render();
+        }
+      }, 650);
+    } catch (err) {
+      this._sendingButtonId = null;
+      this._firing = false;
+      this._statusText = err?.message || `Failed to send ${btn.label}`;
+      this._statusTone = 'error';
+      this._render();
+    }
+  }
+
+  _buildSubtitle() {
+    const parts = [];
+    if (this._remote?.area) parts.push(this._remote.area);
+    const tel = this._bridge?.telemetry;
+    if (this._remote?.show_bridge_sensors !== false && tel) {
+      if (tel.temperature !== undefined) {
+        const num = Number(tel.temperature);
+        const formatted = Number.isFinite(num) ? `${Math.round(num * 10) / 10}${tel.temperature_unit || ''}` : `${tel.temperature}${tel.temperature_unit || ''}`;
+        parts.push(formatted);
+      }
+      if (tel.humidity !== undefined) {
+        parts.push(`${Math.round(Number(tel.humidity))}%`);
+      }
+    }
+    if (!parts.length && this._bridge?.name) parts.push(this._bridge.name);
+    return parts.join(', ');
+  }
+
+  _render() {
+    const root = this.shadowRoot;
+    if (!root) return;
+
+    while (root.firstChild) root.removeChild(root.firstChild);
+
+    const style = document.createElement('style');
+    style.textContent = REMOTE_CSS;
+    root.appendChild(style);
+
+    const remote = this._remote;
+    if (!remote) {
+      const wrap = document.createElement(this._standalone ? 'ha-card' : 'div');
+      wrap.className = 'ir-card-wrap';
+      const empty = document.createElement('div');
+      empty.className = 'ir-empty-msg';
+      empty.textContent = this._standalone
+        ? `Remote "${this._config?.remote_id || ''}" was not found.`
+        : 'No remote selected.';
+      wrap.appendChild(empty);
+      root.appendChild(wrap);
+      return;
+    }
+
+    this.style.setProperty('--ir-accent', remote.accent || '#E87B35');
+
+    const outer = document.createElement(this._standalone ? 'ha-card' : 'div');
+    outer.className = 'ir-card-wrap';
+
+    // Header (omitted in plain/wizard preview if requested)
+    if (this.getAttribute('embedded') !== 'plain') {
+      const head = document.createElement('div');
+      head.className = 'ir-head';
+
+      const left = document.createElement('div');
+      left.className = 'ir-head-left';
+
+      const badge = document.createElement('div');
+      badge.className = 'ir-badge';
+      const badgeIcon = document.createElement('ha-icon');
+      badgeIcon.setAttribute('icon', remote.icon || 'mdi:remote');
+      badge.appendChild(badgeIcon);
+
+      const titleCol = document.createElement('div');
+      titleCol.className = 'ir-title-col';
+
+      const title = document.createElement('h3');
+      title.className = 'ir-title';
+      title.textContent = escapeText(remote.name);
+
+      const sub = document.createElement('p');
+      sub.className = 'ir-sub';
+      const dot = document.createElement('span');
+      dot.className = 'ir-dot';
+      dot.dataset.online = this._bridge ? String(Boolean(this._bridge.online)) : 'false';
+      sub.appendChild(dot);
+
+      const subText = document.createElement('span');
+      subText.textContent = this._buildSubtitle() || 'No bridge assigned';
+      sub.appendChild(subText);
+
+      if (remote.deployed === false) {
+        const draft = document.createElement('span');
+        draft.className = 'ir-draft-pill';
+        draft.textContent = 'Draft';
+        sub.appendChild(draft);
+      }
+
+      titleCol.append(title, sub);
+      left.append(badge, titleCol);
+      head.appendChild(left);
+
+      if (this._mode === 'control' && this._callbacks) {
+        const actions = document.createElement('div');
+        actions.className = 'ir-head-actions';
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'ir-icon-btn';
+        editBtn.title = 'Edit remote';
+        editBtn.setAttribute('aria-label', `Edit ${remote.name}`);
+        const editIc = document.createElement('ha-icon');
+        editIc.setAttribute('icon', 'mdi:cog-outline');
+        editBtn.appendChild(editIc);
+        editBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          this._callbacks?.onEdit?.(remote);
+        });
+
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'ir-icon-btn';
+        moreBtn.title = 'More actions';
+        moreBtn.setAttribute('aria-label', `More actions for ${remote.name}`);
+        moreBtn.setAttribute('aria-expanded', String(this._menuOpen));
+        const moreIc = document.createElement('ha-icon');
+        moreIc.setAttribute('icon', 'mdi:dots-vertical');
+        moreBtn.appendChild(moreIc);
+        moreBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          this._menuOpen = !this._menuOpen;
+          this._render();
+        });
+
+        actions.append(editBtn, moreBtn);
+
+        if (this._menuOpen) {
+          const menu = document.createElement('div');
+          menu.className = 'ir-menu';
+          menu.setAttribute('role', 'menu');
+          const items = [
+            { icon: 'mdi:magic-staff', label: 'Teach in wizard', fn: () => this._callbacks?.onWizard?.(remote) },
+            { icon: 'mdi:tune-vertical', label: 'Manual builder', fn: () => this._callbacks?.onEdit?.(remote) },
+            { icon: 'mdi:content-copy', label: 'Copy card YAML', fn: () => this._callbacks?.onCopyYaml?.(remote) },
+            { icon: 'mdi:content-duplicate', label: 'Duplicate remote', fn: () => this._callbacks?.onDuplicate?.(remote) },
+            { sep: true },
+            { icon: 'mdi:delete-outline', label: 'Delete remote', danger: true, fn: () => this._callbacks?.onDelete?.(remote) },
+          ];
+          for (const item of items) {
+            if (item.sep) {
+              const sep = document.createElement('div');
+              sep.className = 'ir-menu-sep';
+              menu.appendChild(sep);
+              continue;
+            }
+            const mi = document.createElement('button');
+            mi.type = 'button';
+            mi.className = `ir-menu-item${item.danger ? ' danger' : ''}`;
+            const ic = document.createElement('ha-icon');
+            ic.setAttribute('icon', item.icon);
+            const lbl = document.createElement('span');
+            lbl.textContent = item.label;
+            mi.append(ic, lbl);
+            mi.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              this._menuOpen = false;
+              this._render();
+              item.fn();
+            });
+            menu.appendChild(mi);
+          }
+          actions.appendChild(menu);
+        }
+
+        head.appendChild(actions);
+      }
+      outer.appendChild(head);
+    }
+
+    // Handset Stage
+    const stage = document.createElement('div');
+    stage.className = 'ir-stage';
+    stage.dataset.firing = String(Boolean(this._firing));
+
+    const cols = remote.columns >= 3 ? 3 : 2;
+    const chassis = remote.chassis || 'handset';
+
+    const handset = document.createElement('div');
+    handset.className = 'ir-handset';
+    handset.dataset.cols = String(cols);
+    handset.dataset.chassis = chassis;
+
+    // Top IR emitter lens + SVG wave pulse
+    const emitterBar = document.createElement('div');
+    emitterBar.className = 'ir-emitter-bar';
+    emitterBar.innerHTML = `
+      <svg class="ir-waves" viewBox="0 0 54 20" aria-hidden="true">
+        <path class="ir-wave ir-wave-1" d="M18 14 A12 12 0 0 1 36 14" />
+        <path class="ir-wave ir-wave-2" d="M12 11 A19 19 0 0 1 42 11" />
+      </svg>
+      <div class="ir-lens"><span class="ir-diode"></span></div>
+    `;
+    handset.appendChild(emitterBar);
+
+    // Brushed bezel + buttons grid
+    const bezel = document.createElement('div');
+    bezel.className = 'ir-bezel';
+
+    const grid = document.createElement('div');
+    grid.className = 'ir-grid';
+    grid.style.setProperty('--cols', String(cols));
+
+    for (const btn of remote.buttons || []) {
+      if (btn.kind === 'divider') {
+        const div = document.createElement('div');
+        div.className = 'ir-divider';
+        div.textContent = escapeText(btn.label);
+        grid.appendChild(div);
+        continue;
+      }
+
+      const learned = Boolean(btn.signal);
+      const isFull = (btn.span || 1) >= cols;
+      const key = document.createElement('button');
+      key.type = 'button';
+      key.className = 'ir-key';
+      key.dataset.learned = String(learned);
+      key.dataset.tone = btn.tone || 'default';
+      if (isFull) key.dataset.span = 'full';
+      else if (btn.span === 2) key.dataset.span = '2';
+
+      if (this._mode === 'wizard' && this._selectedButtonId === btn.id) {
+        key.dataset.selected = 'true';
+      }
+      if (this._sendingButtonId === btn.id) {
+        key.dataset.sending = 'true';
+      }
+      if (this._sentButtonId === btn.id) {
+        key.dataset.sent = 'true';
+      }
+
+      const tipParts = [btn.label];
+      if (btn.sublabel) tipParts.push(btn.sublabel);
+      if (!learned) tipParts.push('Not learned yet');
+      key.title = tipParts.join(' — ');
+      key.setAttribute('aria-label', tipParts.join(', '));
+
+      const ic = document.createElement('ha-icon');
+      ic.setAttribute('icon', btn.icon || 'mdi:gesture-tap-button');
+      const lbl = document.createElement('span');
+      lbl.className = 'ir-key-label';
+      lbl.textContent = escapeText(btn.label);
+      key.append(ic, lbl);
+
+      if (this._mode === 'wizard') {
+        if (learned) {
+          const okDot = document.createElement('span');
+          okDot.className = 'ir-learned-dot';
+          okDot.title = 'Learned';
+          key.appendChild(okDot);
+        }
+      } else if (!learned && this._mode === 'control') {
+        const tag = document.createElement('span');
+        tag.className = 'ir-teach-tag';
+        tag.textContent = 'Teach';
+        key.appendChild(tag);
+      }
+
+      key.addEventListener('click', () => this._handleKeyPress(btn));
+      grid.appendChild(key);
+    }
+
+    bezel.appendChild(grid);
+    handset.appendChild(bezel);
+
+    // Subtle embossed handset chin
+    const chin = document.createElement('div');
+    chin.className = 'ir-chin';
+    chin.textContent = escapeText(remote.category === 'heater' && /dreo/i.test(remote.name) ? 'DREO' : '');
+    handset.appendChild(chin);
+
+    stage.appendChild(handset);
+    outer.appendChild(stage);
+
+    // Footer status
+    if (this.getAttribute('embedded') !== 'plain') {
+      const foot = document.createElement('div');
+      foot.className = 'ir-foot';
+
+      const status = document.createElement('span');
+      status.className = 'ir-foot-status';
+      if (this._statusText) {
+        status.textContent = this._statusText;
+        if (this._statusTone) status.dataset.tone = this._statusTone;
+      } else {
+        const { learned, total } = countLearned(remote);
+        if (remote.last_sent?.label && remote.last_sent?.at) {
+          status.textContent = `Last sent ${remote.last_sent.label} · ${formatRelative(remote.last_sent.at)}`;
+        } else if (total === 0) {
+          status.textContent = 'No buttons added yet';
+        } else if (learned === total) {
+          status.textContent = `${total} button${total === 1 ? '' : 's'} ready`;
+        } else {
+          status.textContent = `${learned} of ${total} learned`;
+        }
+      }
+
+      foot.appendChild(status);
+      if (this._bridge?.name) {
+        const br = document.createElement('span');
+        br.className = 'ir-foot-bridge';
+        br.textContent = this._bridge.name;
+        foot.appendChild(br);
+      }
+      outer.appendChild(foot);
+    }
+
+    root.appendChild(outer);
+  }
+}
+
+if (!customElements.get(CARD_TAG)) {
+  customElements.define(CARD_TAG, IrRemoteCard);
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === CARD_TAG)) {
+  window.customCards.push({
+    type: CARD_TAG,
+    name: 'IR Virtual Remote',
+    description: 'Tactile virtual IR remote card created in RF Dashboard.',
+  });
+}
+
+// Keep UI module warm in background if used standalone.
+loadUi().catch(() => {});

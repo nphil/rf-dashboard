@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "RF Dashboard",
+        "description": "Adds bridge-agnostic IR remote management, guided IR learning, and virtual remote cards for your Home Assistant dashboards."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "RF Dashboard is already configured."
+    }
+  }
+}
