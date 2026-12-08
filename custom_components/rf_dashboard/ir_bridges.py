@@ -22,7 +22,12 @@ from homeassistant.helpers.event import (
     async_track_state_report_event,
 )
 
-from .const import DEFAULT_LEARN_TIMEOUT, DEFAULT_MODULATION_HZ, DEFAULT_REPEAT_DELAY_MS
+from .const import (
+    DEFAULT_LEARN_TIMEOUT,
+    DEFAULT_MODULATION_HZ,
+    DEFAULT_REPEAT_DELAY_MS,
+    DOMAIN,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -175,6 +180,8 @@ def discover_bridges(hass: HomeAssistant) -> list[DiscoveredBridge]:
 
     for entry in ent_reg.entities.values():
         if entry.disabled_by is not None:
+            continue
+        if getattr(entry, "platform", None) == DOMAIN:
             continue
         if entry.device_id:
             by_device.setdefault(entry.device_id, []).append(entry)

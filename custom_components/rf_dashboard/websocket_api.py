@@ -10,6 +10,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from .const import (
     ACCENT_SWATCHES,
@@ -76,11 +77,24 @@ def ws_ir_list(
         return
 
     bridges = [b.to_dict(hass) for b in discover_bridges(hass)]
+    area_reg = ar.async_get(hass)
+    areas = sorted(
+        (a.name for a in area_reg.async_list_areas() if a.name),
+        key=str.lower,
+    )
+    ent_reg = er.async_get(hass)
+    remotes = store.list_remotes()
+    for rem in remotes:
+        uid = f"{DOMAIN}_remote_{rem['id']}"
+        eid = ent_reg.async_get_entity_id("remote", DOMAIN, uid)
+        if eid:
+            rem["entity_id"] = eid
     connection.send_result(
         msg["id"],
         {
             "bridges": bridges,
-            "remotes": store.list_remotes(),
+            "remotes": remotes,
+            "areas": areas,
             "presets": BUILT_IN_PRESETS,
             "device_types": DEVICE_TYPES,
             "accents": ACCENT_SWATCHES,
@@ -108,12 +122,19 @@ def ws_ir_subscribe(
 
     @callback
     def _on_update() -> None:
+        ent_reg = er.async_get(hass)
+        remotes = store.list_remotes()
+        for rem in remotes:
+            uid = f"{DOMAIN}_remote_{rem['id']}"
+            eid = ent_reg.async_get_entity_id("remote", DOMAIN, uid)
+            if eid:
+                rem["entity_id"] = eid
         connection.send_message(
             websocket_api.event_message(
                 msg["id"],
                 {
                     "bridges": [b.to_dict(hass) for b in discover_bridges(hass)],
-                    "remotes": store.list_remotes(),
+                    "remotes": remotes,
                 },
             )
         )

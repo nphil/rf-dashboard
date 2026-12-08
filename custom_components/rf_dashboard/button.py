@@ -8,7 +8,7 @@ from typing import Any
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -66,19 +66,6 @@ async def async_setup_entry(
             else:
                 hass.async_create_task(ent.async_remove())
 
-        # Clean up virtual devices that no longer have any exposed remotes.
-        active_remote_ids = {
-            r["id"]
-            for r in store.list_remotes()
-            if r.get("deployed") and r.get("expose_entities")
-        }
-        dev_reg = dr.async_get(hass)
-        for dev in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
-            for dom, ident in dev.identifiers:
-                if dom == DOMAIN and ident not in active_remote_ids:
-                    dev_reg.async_remove_device(dev.id)
-                    break
-
     _sync_entities()
     entry.async_on_unload(store.add_listener(_sync_entities))
 
@@ -114,7 +101,6 @@ class VirtualIrButton(ButtonEntity):
             identifiers={(DOMAIN, self._remote_id)},
             name=remote.get("name") or "IR Remote",
             manufacturer="RF Dashboard",
-            model="Virtual IR Remote",
         )
 
     @callback

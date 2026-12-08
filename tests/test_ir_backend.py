@@ -23,6 +23,7 @@ from custom_components.rf_dashboard.ir_library import (
     trim_raw_timings,
 )
 from custom_components.rf_dashboard.ir_store import IrRemoteStore, normalize_remote
+from custom_components.rf_dashboard.remote import VirtualIrRemote
 
 
 class _FakeState:
@@ -447,3 +448,61 @@ command: 09 00 00 00
         assert await lib.async_delete_custom(uploaded["id"]) is True
         after = await lib.async_browse(device_type="oil_heater")
         assert after["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_virtual_ir_remote_entity_commands_and_power():
+    remote_def = normalize_remote(
+        {
+            "id": "rem_heater",
+            "name": "Dining Room Space Heater",
+            "area": "Dining Room",
+            "device_type": "oil_heater",
+            "bridge_id": "bridge_1",
+            "deployed": True,
+            "buttons": [
+                {
+                    "id": "power",
+                    "label": "Power",
+                    "icon": "mdi:power",
+                    "signal": {"timings": [9000, -4500, 560, -560], "modulation": 38000},
+                },
+                {
+                    "id": "temp_up",
+                    "label": "Heat Up",
+                    "icon": "mdi:plus",
+                    "signal": {"timings": [9000, -4500, 560, -1690], "modulation": 38000},
+                },
+            ],
+        }
+    )
+
+    store = MagicMock()
+    store.get_remote = MagicMock(return_value=remote_def)
+    store.async_record_sent = AsyncMock()
+
+    bridges = MagicMock()
+    bridges.async_send = AsyncMock()
+
+    ent = VirtualIrRemote("entry_1", store, bridges, remote_def)
+    ent.async_write_ha_state = MagicMock()
+
+    assert ent.unique_id == f"{DOMAIN}_remote_rem_heater"
+    assert ent.device_info["identifiers"] == {(DOMAIN, "rem_heater")}
+    assert ent.device_info["name"] == "Dining Room Space Heater"
+    assert ent.device_info["suggested_area"] == "Dining Room"
+    assert ent.extra_state_attributes["commands"] == ["Power", "Heat Up"]
+
+    # Turn on / off / toggle should send Power signal
+    await ent.async_turn_on()
+    assert ent.is_on is True
+    assert bridges.async_send.await_count == 1
+
+    await ent.async_toggle()
+    assert ent.is_on is False
+    assert bridges.async_send.await_count == 2
+
+    # Send command by slug ("heat_up") and label ("Heat Up")
+    await ent.async_send_command(["heat_up", "Power"])
+    assert bridges.async_send.await_count == 4
+    assert store.async_record_sent.await_count == 4

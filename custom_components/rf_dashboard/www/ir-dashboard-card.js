@@ -1159,6 +1159,7 @@ class IrDashboardCard extends HTMLElement {
     this._remotes = [];
     this._presets = [];
     this._deviceTypes = [];
+    this._areas = [];
     this._accents = [];
     this._libStatus = null;
     this._loading = true;
@@ -1175,6 +1176,7 @@ class IrDashboardCard extends HTMLElement {
     this._sniffer = null;
     this._libSettings = null;
     this._activePopover = null;
+    this._roomPopups = new Set();
     this._browseTimer = null;
   }
 
@@ -1254,6 +1256,7 @@ class IrDashboardCard extends HTMLElement {
       this._bridges = res?.bridges || [];
       this._remotes = res?.remotes || [];
       this._presets = res?.presets || [];
+      this._areas = Array.isArray(res?.areas) ? res.areas : [];
       this._libStatus = libStatus;
       this._deviceTypes = (res?.device_types && res.device_types.length)
         ? res.device_types
@@ -1389,6 +1392,10 @@ class IrDashboardCard extends HTMLElement {
       this._activePopover.cleanup?.();
       this._activePopover.el?.remove();
       this._activePopover = null;
+    }
+    if (this._roomPopups?.size) {
+      for (const closeFn of [...this._roomPopups]) closeFn();
+      this._roomPopups.clear();
     }
   }
 
@@ -1539,6 +1546,120 @@ class IrDashboardCard extends HTMLElement {
   }
 
   // -------------------------------------------------------------------------
+  // Home Assistant Room / Area Autocomplete Input (pulls real HA rooms as you
+  // type without ever recreating the input element or dismissing iOS keyboard)
+  // -------------------------------------------------------------------------
+
+  _createRoomInput(dialogEl, initialValue, onChange) {
+    const { h, clear, icon } = this._ui;
+    let pop = null;
+    let outsideCleanup = null;
+
+    const closePop = () => {
+      if (outsideCleanup) { outsideCleanup(); outsideCleanup = null; }
+      if (pop) { pop.remove(); pop = null; }
+      this._roomPopups.delete(closePop);
+      input.setAttribute('aria-expanded', 'false');
+    };
+
+    const input = h('input', {
+      class: 'ir-input',
+      type: 'text',
+      value: initialValue || '',
+      placeholder: 'Select or type a room…',
+      attrs: { autocomplete: 'off', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false' },
+    });
+
+    const positionPop = () => {
+      if (!pop) return;
+      const rect = input.getBoundingClientRect();
+      const vh = window.visualViewport?.height || window.innerHeight;
+      const popW = Math.min(Math.max(rect.width, 220), window.innerWidth - 20);
+      const spaceBelow = vh - rect.bottom - 12;
+      pop.style.left = `${Math.max(10, Math.min(rect.left, window.innerWidth - popW - 10))}px`;
+      pop.style.width = `${popW}px`;
+      pop.style.maxHeight = `${Math.min(220, Math.max(120, spaceBelow >= 130 ? spaceBelow : rect.top - 16))}px`;
+      pop.style.top = spaceBelow >= 130 ? `${rect.bottom + 4}px` : `${Math.max(10, rect.top - Math.min(220, rect.top - 16) - 4)}px`;
+    };
+
+    const renderSuggestions = () => {
+      const q = input.value.trim().toLowerCase();
+      const areas = this._areas || [];
+      const matches = (q
+        ? [
+            ...areas.filter((a) => a.toLowerCase().startsWith(q)),
+            ...areas.filter((a) => !a.toLowerCase().startsWith(q) && a.toLowerCase().includes(q)),
+          ]
+        : areas
+      );
+      if (!matches.length) {
+        closePop();
+        return;
+      }
+
+      if (!pop) {
+        pop = h('div', { class: 'ir-dt-popover', attrs: { role: 'listbox', 'aria-label': 'Home Assistant rooms' } });
+        dialogEl.append(pop);
+        this._roomPopups.add(closePop);
+        const onOut = (e) => {
+          if (!input.isConnected || (!e.composedPath().includes(input) && pop && !e.composedPath().includes(pop))) {
+            closePop();
+          }
+        };
+        document.addEventListener('pointerdown', onOut, true);
+        outsideCleanup = () => document.removeEventListener('pointerdown', onOut, true);
+      }
+
+      positionPop();
+      clear(pop);
+      const list = h('div', { class: 'ir-dt-list' });
+      for (const areaName of matches.slice(0, 12)) {
+        const isSel = areaName.toLowerCase() === q;
+        list.append(
+          h('button', {
+            type: 'button',
+            class: 'ir-dt-option',
+            dataset: { selected: String(isSel) },
+            attrs: { role: 'option', 'aria-selected': String(isSel) },
+            on: {
+              pointerdown: (ev) => ev.preventDefault(),
+              click: (ev) => {
+                ev.stopPropagation();
+                input.value = areaName;
+                onChange(areaName);
+                closePop();
+              },
+            },
+          },
+            h('span', { class: 'ir-dt-option-l' },
+              icon('mdi:home-outline'),
+              h('span', { class: 'ir-dt-option-name', text: areaName }),
+            ),
+            isSel ? icon('mdi:check') : null,
+          ),
+        );
+      }
+      pop.append(list);
+      input.setAttribute('aria-expanded', 'true');
+    };
+
+    input.addEventListener('focus', () => renderSuggestions());
+    input.addEventListener('blur', () => closePop());
+    input.addEventListener('input', () => {
+      onChange(input.value);
+      renderSuggestions();
+    });
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && pop) {
+        ev.stopPropagation();
+        closePop();
+      }
+    });
+
+    return input;
+  }
+
+  // -------------------------------------------------------------------------
   // Shared Visual / Smart Image Appearance Control
   // -------------------------------------------------------------------------
 
@@ -1654,6 +1775,8 @@ class IrDashboardCard extends HTMLElement {
 
   async _queryLibraryBrowser(state, renderFn) {
     if (!this._hass) return;
+    const seq = (state._reqSeq || 0) + 1;
+    state._reqSeq = seq;
     state.loading = true;
     state.error = '';
     renderFn();
@@ -1667,9 +1790,11 @@ class IrDashboardCard extends HTMLElement {
         limit: 40,
         offset: 0,
       });
+      if (state._reqSeq !== seq) return;
       state.result = res;
       state.loading = false;
     } catch (err) {
+      if (state._reqSeq !== seq) return;
       state.loading = false;
       state.error = err?.message || 'Could not search IR library.';
     }
@@ -1693,300 +1818,347 @@ class IrDashboardCard extends HTMLElement {
     renderFn();
   }
 
-  _renderLibraryBrowser(libState, bridge, { onImport, onStateChange }) {
-    const { h, icon, toast } = this._ui;
+  _renderLibraryBrowser(libState, bridge, { onImport, onInstalled }) {
+    const { h, clear, icon, toast } = this._ui;
     const panel = h('div', { class: 'ir-lib-panel' });
 
-    if (libState.error) {
-      panel.append(h('div', { class: 'ir-error-banner', text: libState.error }));
-    }
-
-    // If local database isn't synced yet, offer a crisp one-click install right here!
+    // If local database isn't synced yet, offer a crisp one-click install right here
     if (this._libStatus && !this._libStatus.installed) {
-      panel.append(
-        h('div', { class: 'ir-listen-box' },
-          icon('mdi:database-arrow-down-outline'),
-          h('div', { style: { 'font-weight': '600', 'font-size': '15px' }, text: 'Local IR code library is not installed yet' }),
-          h('p', {
-            class: 'ui-sub',
-            text: 'Download Flipper-IRDB and SmartIR (~9,000+ remotes) onto your Home Assistant server once. After that, browsing is instant and updates run automatically.',
-          }),
-          h('button', {
-            class: 'ui-btn ui-btn-primary',
-            type: 'button',
-            disabled: libState.syncing,
-            on: {
-              click: async () => {
-                libState.syncing = true;
-                onStateChange();
-                try {
-                  this._libStatus = await this._hass.callWS({ type: 'rf_dashboard/ir/library/sync', force: false });
-                  toast(this, `Installed ${fmtCount(this._libStatus.total_devices)} IR remotes locally`);
-                  await this._queryLibraryBrowser(libState, onStateChange);
-                } catch (err) {
-                  libState.error = err?.message || 'Library download failed.';
-                }
-                libState.syncing = false;
-                onStateChange();
-              },
-            },
-          }, icon('mdi:download'), libState.syncing ? 'Downloading IR database…' : 'Install IR code library'),
-        ),
-      );
-      return panel;
-    }
-
-    // Detail view for a selected remote model (Test live before importing!)
-    if (libState.selectedDevice) {
-      const dev = libState.selectedDevice;
-      const dt = this._deviceTypeById(dev.device_type);
-      const checkedCount = libState.checkedIds?.size || 0;
-
-      const btnGrid = h('div', { class: 'ir-lib-btn-grid' });
-      for (const b of dev.buttons || []) {
-        const isChecked = libState.checkedIds.has(b.id);
-        const cb = h('input', {
-          type: 'checkbox',
-          checked: isChecked,
-          on: {
-            change: (ev) => {
-              if (ev.target.checked) libState.checkedIds.add(b.id);
-              else libState.checkedIds.delete(b.id);
-              onStateChange();
-            },
-          },
-        });
-        btnGrid.append(
-          h('div', { class: 'ir-lib-key-item', dataset: { checked: String(isChecked) } },
-            h('label', { class: 'ir-lib-key-l' },
-              cb,
-              icon(b.icon || 'mdi:gesture-tap-button'),
-              h('span', { class: 'ir-lib-key-lbl', text: b.label, title: `${b.label} (${b.protocol})` }),
-            ),
-            h('button', {
-              class: 'ir-mini-btn',
-              type: 'button',
-              disabled: !bridge?.online,
-              title: bridge?.online ? `Test ${b.label} on ${bridge.name}` : 'IR bridge offline',
-              on: {
-                click: async () => {
-                  try {
-                    await this._hass.callWS({
-                      type: 'rf_dashboard/ir/send',
-                      bridge_id: bridge.bridge_id,
-                      signal: b.signal,
-                    });
-                    toast(this, `Tested ${b.label} via ${bridge.name}`);
-                  } catch (err) {
-                    libState.error = err?.message || `Could not test ${b.label}`;
-                    onStateChange();
-                  }
-                },
-              },
-            }, icon('mdi:send'), 'Test'),
-          ),
-        );
-      }
-
-      panel.append(
-        h('div', { class: 'ir-lib-detail' },
-          h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
-            h('button', {
-              class: 'ir-mini-btn',
-              type: 'button',
-              on: { click: () => { libState.selectedDevice = null; onStateChange(); } },
-            }, icon('mdi:arrow-left'), 'Back to results'),
-            h('span', { class: 'ir-pill muted', text: SOURCE_LABELS[dev.source] || dev.source }),
-          ),
-          h('div', { style: { display: 'flex', 'align-items': 'center', gap: '10px' } },
-            h('span', {
-              class: 'ir-dt-ic',
-              style: { color: dt.accent, background: `color-mix(in srgb, ${dt.accent} 16%, transparent)` },
-            }, icon(dt.icon)),
-            h('div', { style: { 'min-width': '0' } },
-              h('div', { style: { 'font-size': '15.5px', 'font-weight': '600' }, text: `${dev.brand} ${dev.model}` }),
-              h('div', { class: 'ui-meta', text: `${dev.buttons.length} buttons — test any button live before importing` }),
-            ),
-          ),
-          h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
-            h('div', { class: 'ir-row-actions' },
-              h('button', {
-                class: 'ir-mini-btn',
-                type: 'button',
-                on: { click: () => { libState.checkedIds = new Set(dev.buttons.map((b) => b.id)); onStateChange(); } },
-              }, 'Select all'),
-              h('button', {
-                class: 'ir-mini-btn',
-                type: 'button',
-                on: { click: () => { libState.checkedIds = new Set(); onStateChange(); } },
-              }, 'Clear'),
-            ),
-            h('span', { class: 'ui-meta', text: `${checkedCount} selected` }),
-          ),
-          btnGrid,
-          h('div', { class: 'ir-row-actions', style: { 'justify-content': 'flex-end' } },
-            h('button', {
-              class: 'ui-btn',
-              type: 'button',
-              disabled: checkedCount === 0,
-              on: {
-                click: () => onImport(dev, dev.buttons.filter((b) => libState.checkedIds.has(b.id)), 'append'),
-              },
-            }, 'Append to buttons'),
+      const renderInstall = () => {
+        clear(panel);
+        if (libState.error) panel.append(h('div', { class: 'ir-error-banner', text: libState.error }));
+        panel.append(
+          h('div', { class: 'ir-listen-box' },
+            icon('mdi:database-arrow-down-outline'),
+            h('div', { style: { 'font-weight': '600', 'font-size': '15px' }, text: 'Local IR code library is not installed yet' }),
+            h('p', {
+              class: 'ui-sub',
+              text: 'Download Flipper-IRDB and SmartIR (~9,000+ remotes) onto your Home Assistant server once. After that, browsing is instant and updates run automatically.',
+            }),
             h('button', {
               class: 'ui-btn ui-btn-primary',
               type: 'button',
-              disabled: checkedCount === 0,
+              disabled: libState.syncing,
               on: {
-                click: () => onImport(dev, dev.buttons.filter((b) => libState.checkedIds.has(b.id)), 'replace'),
+                click: async () => {
+                  libState.syncing = true;
+                  libState.error = '';
+                  renderInstall();
+                  try {
+                    this._libStatus = await this._hass.callWS({ type: 'rf_dashboard/ir/library/sync', force: false });
+                    toast(this, `Installed ${fmtCount(this._libStatus.total_devices)} IR remotes locally`);
+                    libState.syncing = false;
+                    onInstalled?.();
+                    return;
+                  } catch (err) {
+                    libState.error = err?.message || 'Library download failed.';
+                  }
+                  libState.syncing = false;
+                  renderInstall();
+                },
               },
-            }, icon('mdi:download'), `Import ${checkedCount} button${checkedCount === 1 ? '' : 's'}`),
+            }, icon('mdi:download'), libState.syncing ? 'Downloading IR database…' : 'Install IR code library'),
           ),
-        ),
-      );
+        );
+      };
+      renderInstall();
       return panel;
     }
 
-    // Search Bar + Source Filter
+    // Persistent search bar: stays mounted across queries so typing NEVER
+    // destroys the input element or dismisses the iOS/Android software keyboard!
+    const errorSlot = h('div', { hidden: true });
+    const clearBtn = h('button', {
+      class: 'ir-close-btn',
+      type: 'button',
+      hidden: !libState.query,
+      attrs: { 'aria-label': 'Clear search' },
+      style: { width: '28px', height: '28px' },
+    }, icon('mdi:close'));
+
     const searchInput = h('input', {
       class: 'ir-search-input',
       type: 'search',
       value: libState.query || '',
       placeholder: 'Search brand or model (e.g. Dreo, Samsung, LG, Sony)…',
-      on: {
-        input: (ev) => {
-          libState.query = ev.target.value;
-          clearTimeout(this._browseTimer);
-          this._browseTimer = setTimeout(() => this._queryLibraryBrowser(libState, onStateChange), 180);
-        },
-      },
+      attrs: { autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search' },
     });
-    const searchBar = h('div', { class: 'ir-search-bar' },
+
+    const searchWrap = h('div', { class: 'ir-search-bar' },
       icon('mdi:magnify'),
       searchInput,
-      libState.query
-        ? h('button', {
-            class: 'ir-close-btn',
-            type: 'button',
-            style: { width: '28px', height: '28px' },
-            on: { click: () => { libState.query = ''; this._queryLibraryBrowser(libState, onStateChange); } },
-          }, icon('mdi:close'))
-        : null,
+      clearBtn,
     );
-    panel.append(searchBar);
 
-    const res = libState.result;
+    const resultsSlot = h('div', { style: { display: 'flex', 'flex-direction': 'column', gap: '12px', 'min-width': '0' } });
+    panel.append(errorSlot, searchWrap, resultsSlot);
 
-    // Device Type Filter Chips
-    const dtChips = h('div', { class: 'ir-chip-rail', attrs: { role: 'group', 'aria-label': 'Filter by device type' } });
-    dtChips.append(
-      h('button', {
-        type: 'button',
-        class: 'ir-filter-chip',
-        dataset: { active: String(libState.deviceType === 'all') },
-        on: {
-          click: () => {
-            libState.deviceType = 'all';
-            libState.brand = 'all';
-            this._queryLibraryBrowser(libState, onStateChange);
-          },
-        },
-      }, 'All types'),
-    );
-    for (const row of (res?.device_types || [])) {
-      const dt = this._deviceTypeById(row.id);
+    const renderResults = () => {
+      if (!panel.isConnected && !resultsSlot.parentNode) return;
+      clear(errorSlot);
+      if (libState.error) {
+        errorSlot.hidden = false;
+        errorSlot.append(h('div', { class: 'ir-error-banner', text: libState.error }));
+      } else {
+        errorSlot.hidden = true;
+      }
+
+      clear(resultsSlot);
+
+      // Detail view for a selected remote model (Test live before importing!)
+      if (libState.selectedDevice) {
+        searchWrap.hidden = true;
+        const dev = libState.selectedDevice;
+        const dt = this._deviceTypeById(dev.device_type);
+        const checkedCount = libState.checkedIds?.size || 0;
+
+        const btnGrid = h('div', { class: 'ir-lib-btn-grid' });
+        for (const b of dev.buttons || []) {
+          const isChecked = libState.checkedIds.has(b.id);
+          const cb = h('input', {
+            type: 'checkbox',
+            checked: isChecked,
+            on: {
+              change: (ev) => {
+                if (ev.target.checked) libState.checkedIds.add(b.id);
+                else libState.checkedIds.delete(b.id);
+                renderResults();
+              },
+            },
+          });
+          btnGrid.append(
+            h('div', { class: 'ir-lib-key-item', dataset: { checked: String(isChecked) } },
+              h('label', { class: 'ir-lib-key-l' },
+                cb,
+                icon(b.icon || 'mdi:gesture-tap-button'),
+                h('span', { class: 'ir-lib-key-lbl', text: b.label, title: `${b.label} (${b.protocol})` }),
+              ),
+              h('button', {
+                class: 'ir-mini-btn',
+                type: 'button',
+                disabled: !bridge?.online,
+                title: bridge?.online ? `Test ${b.label} on ${bridge.name}` : 'IR bridge offline',
+                on: {
+                  click: async () => {
+                    try {
+                      await this._hass.callWS({
+                        type: 'rf_dashboard/ir/send',
+                        bridge_id: bridge.bridge_id,
+                        signal: b.signal,
+                      });
+                      toast(this, `Tested ${b.label} via ${bridge.name}`);
+                    } catch (err) {
+                      libState.error = err?.message || `Could not test ${b.label}`;
+                      renderResults();
+                    }
+                  },
+                },
+              }, icon('mdi:send'), 'Test'),
+            ),
+          );
+        }
+
+        resultsSlot.append(
+          h('div', { class: 'ir-lib-detail' },
+            h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
+              h('button', {
+                class: 'ir-mini-btn',
+                type: 'button',
+                on: { click: () => { libState.selectedDevice = null; renderResults(); } },
+              }, icon('mdi:arrow-left'), 'Back to results'),
+              h('span', { class: 'ir-pill muted', text: SOURCE_LABELS[dev.source] || dev.source }),
+            ),
+            h('div', { style: { display: 'flex', 'align-items': 'center', gap: '10px' } },
+              h('span', {
+                class: 'ir-dt-ic',
+                style: { color: dt.accent, background: `color-mix(in srgb, ${dt.accent} 16%, transparent)` },
+              }, icon(dt.icon)),
+              h('div', { style: { 'min-width': '0' } },
+                h('div', { style: { 'font-size': '15.5px', 'font-weight': '600' }, text: `${dev.brand} ${dev.model}` }),
+                h('div', { class: 'ui-meta', text: `${dev.buttons.length} buttons — test any button live before importing` }),
+              ),
+            ),
+            h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
+              h('div', { class: 'ir-row-actions' },
+                h('button', {
+                  class: 'ir-mini-btn',
+                  type: 'button',
+                  on: { click: () => { libState.checkedIds = new Set(dev.buttons.map((b) => b.id)); renderResults(); } },
+                }, 'Select all'),
+                h('button', {
+                  class: 'ir-mini-btn',
+                  type: 'button',
+                  on: { click: () => { libState.checkedIds = new Set(); renderResults(); } },
+                }, 'Clear'),
+              ),
+              h('span', { class: 'ui-meta', text: `${checkedCount} selected` }),
+            ),
+            btnGrid,
+            h('div', { class: 'ir-row-actions', style: { 'justify-content': 'flex-end' } },
+              h('button', {
+                class: 'ui-btn',
+                type: 'button',
+                disabled: checkedCount === 0,
+                on: {
+                  click: () => onImport(dev, dev.buttons.filter((b) => libState.checkedIds.has(b.id)), 'append'),
+                },
+              }, 'Append to buttons'),
+              h('button', {
+                class: 'ui-btn ui-btn-primary',
+                type: 'button',
+                disabled: checkedCount === 0,
+                on: {
+                  click: () => onImport(dev, dev.buttons.filter((b) => libState.checkedIds.has(b.id)), 'replace'),
+                },
+              }, icon('mdi:download'), `Import ${checkedCount} button${checkedCount === 1 ? '' : 's'}`),
+            ),
+          ),
+        );
+        return;
+      }
+
+      searchWrap.hidden = false;
+      const res = libState.result;
+
+      // Device Type Filter Chips
+      const dtChips = h('div', { class: 'ir-chip-rail', attrs: { role: 'group', 'aria-label': 'Filter by device type' } });
       dtChips.append(
         h('button', {
           type: 'button',
           class: 'ir-filter-chip',
-          dataset: { active: String(libState.deviceType === row.id) },
+          dataset: { active: String(libState.deviceType === 'all') },
           on: {
             click: () => {
-              libState.deviceType = libState.deviceType === row.id ? 'all' : row.id;
+              libState.deviceType = 'all';
               libState.brand = 'all';
-              this._queryLibraryBrowser(libState, onStateChange);
+              this._queryLibraryBrowser(libState, renderResults);
             },
           },
-        }, icon(dt.icon), dt.name.split('/')[0].trim(), h('span', { class: 'ir-chip-cnt', text: fmtCount(row.count) })),
+        }, 'All types'),
       );
-    }
-    panel.append(h('div', { class: 'ir-chip-section' }, h('span', { class: 'ir-label', text: 'Category' }), dtChips));
+      for (const row of (res?.device_types || [])) {
+        const dt = this._deviceTypeById(row.id);
+        dtChips.append(
+          h('button', {
+            type: 'button',
+            class: 'ir-filter-chip',
+            dataset: { active: String(libState.deviceType === row.id) },
+            on: {
+              click: () => {
+                libState.deviceType = libState.deviceType === row.id ? 'all' : row.id;
+                libState.brand = 'all';
+                this._queryLibraryBrowser(libState, renderResults);
+              },
+            },
+          }, icon(dt.icon), dt.name.split('/')[0].trim(), h('span', { class: 'ir-chip-cnt', text: fmtCount(row.count) })),
+        );
+      }
+      resultsSlot.append(h('div', { class: 'ir-chip-section' }, h('span', { class: 'ir-label', text: 'Category' }), dtChips));
 
-    // Brand Filter Chips
-    if ((res?.brands || []).length > 0) {
-      const brandChips = h('div', { class: 'ir-chip-rail', attrs: { role: 'group', 'aria-label': 'Filter by brand' } });
-      brandChips.append(
-        h('button', {
-          type: 'button',
-          class: 'ir-filter-chip',
-          dataset: { active: String(libState.brand === 'all') },
-          on: { click: () => { libState.brand = 'all'; this._queryLibraryBrowser(libState, onStateChange); } },
-        }, 'All brands'),
-      );
-      for (const bRow of res.brands) {
+      // Brand Filter Chips
+      if ((res?.brands || []).length > 0) {
+        const brandChips = h('div', { class: 'ir-chip-rail', attrs: { role: 'group', 'aria-label': 'Filter by brand' } });
         brandChips.append(
           h('button', {
             type: 'button',
             class: 'ir-filter-chip',
-            dataset: { active: String(libState.brand.toLowerCase() === bRow.brand.toLowerCase()) },
-            on: {
-              click: () => {
-                libState.brand = libState.brand.toLowerCase() === bRow.brand.toLowerCase() ? 'all' : bRow.brand;
-                this._queryLibraryBrowser(libState, onStateChange);
-              },
-            },
-          }, bRow.brand, h('span', { class: 'ir-chip-cnt', text: fmtCount(bRow.count) })),
+            dataset: { active: String(libState.brand === 'all') },
+            on: { click: () => { libState.brand = 'all'; this._queryLibraryBrowser(libState, renderResults); } },
+          }, 'All brands'),
         );
+        for (const bRow of res.brands) {
+          brandChips.append(
+            h('button', {
+              type: 'button',
+              class: 'ir-filter-chip',
+              dataset: { active: String(libState.brand.toLowerCase() === bRow.brand.toLowerCase()) },
+              on: {
+                click: () => {
+                  libState.brand = libState.brand.toLowerCase() === bRow.brand.toLowerCase() ? 'all' : bRow.brand;
+                  this._queryLibraryBrowser(libState, renderResults);
+                },
+              },
+            }, bRow.brand, h('span', { class: 'ir-chip-cnt', text: fmtCount(bRow.count) })),
+          );
+        }
+        resultsSlot.append(h('div', { class: 'ir-chip-section' }, h('span', { class: 'ir-label', text: 'Brand' }), brandChips));
       }
-      panel.append(h('div', { class: 'ir-chip-section' }, h('span', { class: 'ir-label', text: 'Brand' }), brandChips));
-    }
 
-    // Results summary + list
-    if (libState.loading || libState.detailLoading) {
-      panel.append(h('p', { class: 'ui-empty', text: libState.detailLoading ? 'Loading IR codes…' : 'Searching local IR library…' }));
-    } else if (!res || (res.items || []).length === 0) {
-      panel.append(h('p', { class: 'ui-empty', text: 'No matching remotes in your local IR library. Try clearing a filter or uploading a custom .ir file in IR library settings.' }));
-    } else {
-      panel.append(
-        h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
-          h('span', { class: 'ui-meta', text: `Showing ${res.items.length} of ${fmtCount(res.total)} matching remotes` }),
-          h('button', {
-            class: 'ir-mini-btn',
-            type: 'button',
-            on: { click: () => this._openLibrarySettings() },
-          }, icon('mdi:database-cog-outline'), 'Manage / upload'),
-        ),
-      );
-      const list = h('div', { class: 'ir-lib-list' });
-      for (const item of res.items) {
-        const dt = this._deviceTypeById(item.device_type);
-        list.append(
-          h('button', {
-            type: 'button',
-            class: 'ir-lib-row',
-            on: { click: () => this._openLibraryDeviceDetail(libState, item.id, onStateChange) },
-          },
-            h('span', { class: 'ir-lib-row-l' },
-              h('span', {
-                class: 'ir-dt-option-ic',
-                style: { color: dt.accent, background: `color-mix(in srgb, ${dt.accent} 16%, transparent)` },
-              }, icon(dt.icon)),
-              h('span', { class: 'ir-lib-row-text' },
-                h('div', { class: 'ir-lib-model', text: `${item.brand} ${item.model}` }),
-                h('div', { class: 'ir-lib-meta' },
-                  h('span', { text: dt.name.split('/')[0].trim() }),
-                  h('span', { text: SOURCE_LABELS[item.source] || item.source }),
-                ),
-              ),
-            ),
-            h('span', { class: 'ir-lib-row-r' },
-              h('span', { text: `${item.button_count} keys` }),
-              icon('mdi:chevron-right'),
-            ),
+      // Results summary + list
+      if (libState.loading || libState.detailLoading) {
+        resultsSlot.append(h('p', { class: 'ui-empty', text: libState.detailLoading ? 'Loading IR codes…' : 'Searching local IR library…' }));
+      } else if (!res || (res.items || []).length === 0) {
+        resultsSlot.append(h('p', { class: 'ui-empty', text: 'No matching remotes in your local IR library. Try clearing a filter or uploading a custom .ir file in IR library settings.' }));
+      } else {
+        resultsSlot.append(
+          h('div', { class: 'ir-row-actions', style: { 'justify-content': 'space-between' } },
+            h('span', { class: 'ui-meta', text: `Showing ${res.items.length} of ${fmtCount(res.total)} matching remotes` }),
+            h('button', {
+              class: 'ir-mini-btn',
+              type: 'button',
+              on: { click: () => this._openLibrarySettings() },
+            }, icon('mdi:database-cog-outline'), 'Manage / upload'),
           ),
         );
+        const list = h('div', { class: 'ir-lib-list' });
+        for (const item of res.items) {
+          const dt = this._deviceTypeById(item.device_type);
+          list.append(
+            h('button', {
+              type: 'button',
+              class: 'ir-lib-row',
+              on: { click: () => this._openLibraryDeviceDetail(libState, item.id, renderResults) },
+            },
+              h('span', { class: 'ir-lib-row-l' },
+                h('span', {
+                  class: 'ir-dt-option-ic',
+                  style: { color: dt.accent, background: `color-mix(in srgb, ${dt.accent} 16%, transparent)` },
+                }, icon(dt.icon)),
+                h('span', { class: 'ir-lib-row-text' },
+                  h('div', { class: 'ir-lib-model', text: `${item.brand} ${item.model}` }),
+                  h('div', { class: 'ir-lib-meta' },
+                    h('span', { text: dt.name.split('/')[0].trim() }),
+                    h('span', { text: SOURCE_LABELS[item.source] || item.source }),
+                  ),
+                ),
+              ),
+              h('span', { class: 'ir-lib-row-r' },
+                h('span', { text: `${item.button_count} keys` }),
+                icon('mdi:chevron-right'),
+              ),
+            ),
+          );
+        }
+        resultsSlot.append(list);
       }
-      panel.append(list);
+    };
+
+    searchInput.addEventListener('input', (ev) => {
+      libState.query = ev.target.value;
+      clearBtn.hidden = !libState.query;
+      clearTimeout(this._browseTimer);
+      this._browseTimer = setTimeout(() => this._queryLibraryBrowser(libState, renderResults), 200);
+    });
+    searchInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        clearTimeout(this._browseTimer);
+        this._queryLibraryBrowser(libState, renderResults);
+      }
+    });
+    clearBtn.addEventListener('click', () => {
+      libState.query = '';
+      searchInput.value = '';
+      clearBtn.hidden = true;
+      searchInput.focus();
+      clearTimeout(this._browseTimer);
+      this._queryLibraryBrowser(libState, renderResults);
+    });
+
+    if (!libState.result && !libState.loading) {
+      this._queryLibraryBrowser(libState, renderResults);
+    } else {
+      renderResults();
     }
 
     return panel;
@@ -2669,12 +2841,9 @@ class IrDashboardCard extends HTMLElement {
         on: { input: (ev) => { wiz.draft.name = ev.target.value; wiz.error = ''; refreshPreview(); } },
       });
 
-      const areaInput = h('input', {
-        class: 'ir-input',
-        type: 'text',
-        value: wiz.draft.area || '',
-        placeholder: 'e.g. Living Room',
-        on: { input: (ev) => { wiz.draft.area = ev.target.value; refreshPreview(); } },
+      const areaInput = this._createRoomInput(dlg, wiz.draft.area || '', (val) => {
+        wiz.draft.area = val;
+        refreshPreview();
       });
 
       const swatches = h('div', { class: 'ir-swatches' });
@@ -2952,7 +3121,7 @@ class IrDashboardCard extends HTMLElement {
           h('input', { type: 'checkbox', class: 'ui-switch', checked: wiz.draft.show_bridge_sensors !== false, attrs: { role: 'switch' }, on: { change: (ev) => { wiz.draft.show_bridge_sensors = ev.target.checked; this._renderWizard(); } } }),
         ),
         h('div', { class: 'ir-toggle-row' },
-          h('div', {}, h('div', { style: { 'font-weight': '500' }, text: 'Create Home Assistant button entities' }), h('div', { class: 'ui-meta', text: 'Optional. rf_dashboard.send_ir always works in automations.' })),
+          h('div', {}, h('div', { style: { 'font-weight': '500' }, text: 'Also create per-button entities' }), h('div', { class: 'ui-meta', text: 'Optional. A native Home Assistant remote entity and device are created automatically.' })),
           h('input', { type: 'checkbox', class: 'ui-switch', checked: Boolean(wiz.draft.expose_entities), attrs: { role: 'switch' }, on: { change: (ev) => { wiz.draft.expose_entities = ev.target.checked; } } }),
         ),
       );
@@ -3052,9 +3221,6 @@ class IrDashboardCard extends HTMLElement {
     };
     this._renderManual();
     if (!this._manualDlg.open) this._manualDlg.showModal();
-    if (initialTab === 'library') {
-      this._queryLibraryBrowser(this._manual.lib, () => this._renderManual());
-    }
   }
 
   _renderManual() {
@@ -3099,11 +3265,7 @@ class IrDashboardCard extends HTMLElement {
 
     const tabSeg = createSegmented('Builder views', tabOpts, activeTab, (next) => {
       man.activeTab = next;
-      if (next === 'library' && !man.lib.result && !man.lib.loading) {
-        this._queryLibraryBrowser(man.lib, () => this._renderManual());
-      } else {
-        this._renderManual();
-      }
+      this._renderManual();
     });
 
     const subbar = h('div', { class: 'ir-dlg-subbar' },
@@ -3431,7 +3593,7 @@ class IrDashboardCard extends HTMLElement {
           h('input', { type: 'checkbox', class: 'ui-switch', checked: man.draft.show_bridge_sensors !== false, attrs: { role: 'switch' }, on: { change: (ev) => { man.draft.show_bridge_sensors = ev.target.checked; this._renderManual(); } } }),
         ),
         h('div', { class: 'ir-toggle-row' },
-          h('span', { class: 'ui-meta', text: 'Create HA button entities' }),
+          h('span', { class: 'ui-meta', text: 'Also create per-button entities' }),
           h('input', { type: 'checkbox', class: 'ui-switch', checked: Boolean(man.draft.expose_entities), attrs: { role: 'switch' }, on: { change: (ev) => { man.draft.expose_entities = ev.target.checked; } } }),
         ),
       );
@@ -3485,7 +3647,7 @@ class IrDashboardCard extends HTMLElement {
     } else if (compact && activeTab === 'library') {
       body.append(this._renderLibraryBrowser(man.lib, bridge, {
         onImport: handleLibraryImport,
-        onStateChange: () => this._renderManual(),
+        onInstalled: () => { this._renderMain(); this._renderManual(); },
       }));
     } else {
       // Top Identity Bar: Device Type (first, with icons!) | Remote Name | Room
@@ -3516,12 +3678,9 @@ class IrDashboardCard extends HTMLElement {
         on: { input: (ev) => { man.draft.name = ev.target.value; man.error = ''; syncPreview(); } },
       });
 
-      const areaInput = h('input', {
-        class: 'ir-input',
-        type: 'text',
-        value: man.draft.area || '',
-        placeholder: 'e.g. Living Room',
-        on: { input: (ev) => { man.draft.area = ev.target.value; syncPreview(); } },
+      const areaInput = this._createRoomInput(dlg, man.draft.area || '', (val) => {
+        man.draft.area = val;
+        syncPreview();
       });
 
       body.append(
@@ -3551,7 +3710,10 @@ class IrDashboardCard extends HTMLElement {
       } else {
         // Desktop split pane: Left = sticky Preview + Settings, Right = Buttons OR IR Library
         const rightPane = activeTab === 'library'
-          ? this._renderLibraryBrowser(man.lib, bridge, { onImport: handleLibraryImport, onStateChange: () => this._renderManual() })
+          ? this._renderLibraryBrowser(man.lib, bridge, {
+              onImport: handleLibraryImport,
+              onInstalled: () => { this._renderMain(); this._renderManual(); },
+            })
           : buildButtonsWorkbench();
         body.append(h('div', { class: 'ir-manual-layout' }, buildSettingsColumn(true), rightPane));
       }
@@ -3850,8 +4012,11 @@ class IrDashboardCard extends HTMLElement {
     const dlg = this._yamlDlg;
     clear(dlg);
 
+    const firstBtn = remote.buttons?.find((b) => b.kind !== 'divider');
     const yaml = `type: custom:ir-remote-card\nremote_id: ${remote.id}`;
-    const svcYaml = `action: rf_dashboard.send_ir\ndata:\n  remote_id: ${remote.id}\n  button_id: ${(remote.buttons?.find((b) => b.kind !== 'divider')?.id) || 'power'}`;
+    const svcYaml = remote.entity_id
+      ? `action: remote.send_command\ntarget:\n  entity_id: ${remote.entity_id}\ndata:\n  command: ${firstBtn?.label || firstBtn?.id || 'Power'}`
+      : `action: rf_dashboard.send_ir\ndata:\n  remote_id: ${remote.id}\n  button_id: ${firstBtn?.id || 'power'}`;
 
     dlg.append(
       h('div', { class: 'ir-dlg-head' },
@@ -3859,6 +4024,12 @@ class IrDashboardCard extends HTMLElement {
         h('button', { class: 'ir-close-btn', type: 'button', on: { click: () => dlg.close() } }, icon('mdi:close')),
       ),
       h('div', { class: 'ir-dlg-body' },
+        remote.entity_id
+          ? h('div', { class: 'ir-field' },
+              h('label', { class: 'ir-label', text: 'Native Home Assistant remote entity' }),
+              h('pre', { class: 'ir-code-pre', text: remote.entity_id }),
+            )
+          : null,
         h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Add this card to any Home Assistant dashboard' }), h('pre', { class: 'ir-code-pre', text: yaml })),
         h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Call from an automation or script' }), h('pre', { class: 'ir-code-pre', text: svcYaml })),
       ),

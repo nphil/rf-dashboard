@@ -36,7 +36,7 @@ _STATIC_KEY = f"{DOMAIN}_static_registered"
 _WS_KEY = f"{DOMAIN}_ws_registered"
 _SVC_KEY = f"{DOMAIN}_services_registered"
 
-PLATFORMS: list[Platform] = [Platform.BUTTON]
+PLATFORMS: list[Platform] = [Platform.REMOTE, Platform.BUTTON]
 
 SERVICE_SEND_IR_SCHEMA = vol.Schema(
     {
