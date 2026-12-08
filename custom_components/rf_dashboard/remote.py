@@ -38,10 +38,12 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(text or "").strip().lower()).strip("_")
 
 
-def _get_device(dev_reg: dr.DeviceRegistry, remote_id: str) -> dr.DeviceEntry | None:
+def _get_device(
+    dev_reg: dr.DeviceRegistry, remote_id: str, entry_id: str
+) -> dr.DeviceEntry | None:
     """Look up a virtual remote's HA device without deprecated calls on HA 2026.12+."""
     if hasattr(dev_reg, "async_get_device_by_identifier"):
-        return dev_reg.async_get_device_by_identifier((DOMAIN, remote_id))
+        return dev_reg.async_get_device_by_identifier((DOMAIN, remote_id), entry_id)
     return dev_reg.async_get_device(identifiers={(DOMAIN, remote_id)})
 
 
@@ -83,7 +85,7 @@ async def async_setup_entry(
             if remote_id in active_entities:
                 active_entities[remote_id].update_definition(remote)
                 # Keep HA Device name & area synced when edited
-                dev = _get_device(dev_reg, remote_id)
+                dev = _get_device(dev_reg, remote_id, entry.entry_id)
                 if dev is not None:
                     updates: dict[str, Any] = {}
                     if dev.name != remote.get("name"):
@@ -164,7 +166,7 @@ class VirtualIrRemote(RemoteEntity):
         matched_area = _find_area_id(self.hass, self._remote.get("area"))
         if matched_area:
             dev_reg = dr.async_get(self.hass)
-            dev = _get_device(dev_reg, self._remote_id)
+            dev = _get_device(dev_reg, self._remote_id, self._entry_id)
             if dev is not None and dev.area_id != matched_area:
                 dev_reg.async_update_device(dev.id, area_id=matched_area)
 
