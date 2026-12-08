@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
 import re
+import time
 from typing import Any
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -366,6 +367,7 @@ class IrBridgeManager:
     def __init__(self, hass: HomeAssistant) -> None:
         self._hass = hass
         self._send_locks: dict[str, asyncio.Lock] = {}
+        self._bridge_ready_at: dict[str, float] = {}
         self._active_learns: dict[str, asyncio.Task[dict[str, Any]]] = {}
 
     def _lock_for(self, bridge_id: str) -> asyncio.Lock:
@@ -654,6 +656,14 @@ class IrBridgeManager:
         repeat_count = max(1, min(10, int(repeats)))
 
         async with self._lock_for(bridge.bridge_id):
+            # Pace back-to-back commands on the same bridge so the previous IR
+            # waveform finishes on-air before the next one starts (0 ms wait on
+            # single taps; prevents Zigbee collisions & accidental hold-ramps).
+            now_mono = time.monotonic()
+            ready_at = self._bridge_ready_at.get(bridge.bridge_id, 0.0)
+            if ready_at > now_mono:
+                await asyncio.sleep(ready_at - now_mono)
+
             # Path 1: Z2M / Tuya native base64 IR code via text.*_ir_code_to_send
             if code and bridge.send_text_entity:
                 for i in range(repeat_count):
@@ -665,20 +675,25 @@ class IrBridgeManager:
                     )
                     if i + 1 < repeat_count:
                         await asyncio.sleep(max(0.05, delay_ms / 1000.0))
+                self._bridge_ready_at[bridge.bridge_id] = time.monotonic() + 0.18
                 return {"transport": "z2m_text", "bridge_id": bridge.bridge_id}
 
             # Path 2: HA 2026.x native infrared.* emitter (universal across bridges!)
             if timings and bridge.infrared_emitter_entity:
                 from homeassistant.components import infrared
 
+                int_timings = [int(x) for x in timings]
                 cmd = _build_infrared_command(
-                    timings=[int(x) for x in timings],
+                    timings=int_timings,
                     modulation=modulation,
                     repeat_count=max(0, repeat_count - 1),
                 )
                 await infrared.async_send_command(
                     self._hass, bridge.infrared_emitter_entity, cmd
                 )
+                air_secs = sum(abs(x) for x in int_timings) / 1_000_000.0
+                cooldown = max(0.14, min(0.32, air_secs + 0.06))
+                self._bridge_ready_at[bridge.bridge_id] = time.monotonic() + cooldown
                 return {"transport": "ha_infrared", "bridge_id": bridge.bridge_id}
 
             # Path 3: HA remote.* entity (Broadlink / Xiaomi / Harmony)
@@ -697,6 +712,7 @@ class IrBridgeManager:
                 await self._hass.services.async_call(
                     "remote", "send_command", svc_data, blocking=True
                 )
+                self._bridge_ready_at[bridge.bridge_id] = time.monotonic() + 0.15
                 return {"transport": "ha_remote", "bridge_id": bridge.bridge_id}
 
             raise HomeAssistantError(

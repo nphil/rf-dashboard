@@ -1,6 +1,6 @@
 [project]
 name = "rf-dashboard"
-version = "1.5.0"
+version = "1.5.1"
 description = "Home Assistant integration for bridge-agnostic IR remote management and virtual remote cards."
 requires-python = ">=3.11"
 

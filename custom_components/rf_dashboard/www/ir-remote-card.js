@@ -749,6 +749,9 @@ class IrRemoteCard extends HTMLElement {
     this._keyEls = new Map();
     this._menuEl = null;
     this._moreBtnEl = null;
+    this._txQueue = [];
+    this._txBusy = false;
+    this._fireResetTimer = null;
     this._onDocClick = (ev) => {
       if (this._menuOpen && !ev.composedPath().includes(this.shadowRoot)) {
         this._menuOpen = false;
@@ -980,46 +983,82 @@ class IrRemoteCard extends HTMLElement {
 
   async _transmit(btn) {
     if (!this._hass || !this._remote) return;
-    const bridgeId = this._remote.bridge_id || this._bridge?.bridge_id || null;
-    this._sendingButtonId = btn.id;
-    this._firing = true;
-    this._statusText = `Sending ${btn.label}…`;
-    this._statusTone = '';
-    this._patchLiveState();
+    // Cap queued rapid taps at 4 so fast consecutive presses (+ + +) are never
+    // dropped while preventing runaway backlog if the bridge is slow.
+    if (this._txQueue.length >= 4) return;
+    this._txQueue.push(btn);
 
+    // Immediate subtle highlight on tap so the UI feels instant even when queued.
+    if (!this._txBusy) {
+      await this._drainTxQueue();
+    } else {
+      this._statusText = `Queued ${btn.label} (${this._txQueue.length})…`;
+      this._statusTone = '';
+      this._patchLiveState();
+    }
+  }
+
+  async _drainTxQueue() {
+    if (this._txBusy) return;
+    this._txBusy = true;
     try {
-      const payload = this._mode === 'preview'
-        ? {
-            type: 'rf_dashboard/ir/send',
-            bridge_id: bridgeId,
-            signal: btn.signal,
-            repeats: btn.repeats || 1,
-          }
-        : {
-            type: 'rf_dashboard/ir/send',
-            remote_id: this._remote.id,
-            button_id: btn.id,
-            bridge_id: bridgeId,
-          };
-      await this._hass.callWS(payload);
-      this._sendingButtonId = null;
-      this._sentButtonId = btn.id;
-      this._statusText = `Sent ${btn.label}, just now`;
-      this._statusTone = 'ok';
-      this._patchLiveState();
-      setTimeout(() => {
-        if (this._sentButtonId === btn.id) {
-          this._sentButtonId = null;
-          this._firing = false;
+      while (this._txQueue.length > 0) {
+        const btn = this._txQueue.shift();
+        if (!this._hass || !this._remote) break;
+        const bridgeId = this._remote.bridge_id || this._bridge?.bridge_id || null;
+
+        // Show active sending state immediately on tap; fire IR wave pulse
+        // right when the Zigbee bridge confirms transmission so UI stays synced.
+        this._sendingButtonId = btn.id;
+        this._sentButtonId = null;
+        this._firing = false;
+        this._statusText = `Sending ${btn.label}…`;
+        this._statusTone = '';
+        this._patchLiveState();
+
+        try {
+          const payload = this._mode === 'preview'
+            ? {
+                type: 'rf_dashboard/ir/send',
+                bridge_id: bridgeId,
+                signal: btn.signal,
+                repeats: btn.repeats || 1,
+              }
+            : {
+                type: 'rf_dashboard/ir/send',
+                remote_id: this._remote.id,
+                button_id: btn.id,
+                bridge_id: bridgeId,
+              };
+          await this._hass.callWS(payload);
+          this._sendingButtonId = null;
+          this._sentButtonId = btn.id;
+          this._firing = true;
+          this._statusText = `Sent ${btn.label}, just now`;
+          this._statusTone = 'ok';
           this._patchLiveState();
+
+          clearTimeout(this._fireResetTimer);
+          const firedBtnId = btn.id;
+          this._fireResetTimer = setTimeout(() => {
+            if (this._sentButtonId === firedBtnId) {
+              this._sentButtonId = null;
+              this._firing = false;
+              this._patchLiveState();
+            }
+          }, 520);
+        } catch (err) {
+          this._sendingButtonId = null;
+          this._firing = false;
+          this._statusText = err?.message || `Failed to send ${btn.label}`;
+          this._statusTone = 'error';
+          this._patchLiveState();
+          // Clear remaining queued taps on bridge error so we don't spam errors
+          this._txQueue.length = 0;
         }
-      }, 650);
-    } catch (err) {
-      this._sendingButtonId = null;
-      this._firing = false;
-      this._statusText = err?.message || `Failed to send ${btn.label}`;
-      this._statusTone = 'error';
-      this._patchLiveState();
+      }
+    } finally {
+      this._txBusy = false;
     }
   }
 
@@ -1102,6 +1141,9 @@ class IrRemoteCard extends HTMLElement {
     this._statusEl = null;
     this._menuEl = null;
     this._moreBtnEl = null;
+    this._txQueue = [];
+    this._txBusy = false;
+    this._fireResetTimer = null;
     this._keyEls = new Map();
 
     const style = document.createElement('style');

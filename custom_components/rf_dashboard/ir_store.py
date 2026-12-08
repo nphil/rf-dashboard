@@ -331,9 +331,11 @@ class IrRemoteStore:
                     continue
                 self._remotes[remote["id"]] = remote
 
+    def _serialize_store(self) -> dict[str, Any]:
+        return {"remotes": self.list_remotes()}
+
     async def _async_persist(self) -> None:
-        ordered = self.list_remotes()
-        await self._store.async_save({"remotes": ordered})
+        await self._store.async_save(self._serialize_store())
         self._hass.bus.async_fire(EVENT_REMOTES_UPDATED)
         for listener in list(self._listeners):
             listener()
@@ -411,7 +413,7 @@ class IrRemoteStore:
     async def async_record_sent(
         self, remote_id: str, button_id: str, label: str
     ) -> None:
-        """Record the last transmitted button timestamp."""
+        """Record the last transmitted button timestamp without blocking sends on disk I/O."""
         remote = self._remotes.get(remote_id)
         if remote is None:
             return
@@ -420,4 +422,7 @@ class IrRemoteStore:
             "label": label,
             "at": _utc_now(),
         }
-        await self._store.async_save({"remotes": self.list_remotes()})
+        if hasattr(self._store, "async_delay_save"):
+            self._store.async_delay_save(self._serialize_store, 5.0)
+        else:
+            await self._store.async_save(self._serialize_store())

@@ -146,23 +146,55 @@ def prettify_label(name: str) -> str:
 def trim_raw_timings(raw_values: list[int], max_pulses: int = 240) -> list[int]:
     """Normalize unsigned/signed microsecond timings and trim bloated hold-repeats.
 
-    Many Flipper raw captures hold the button for 1-2 seconds, producing 600-1500
-    pulses of the exact same 24-68 pulse frame repeated 15x. Trimming down to at
-    most 2 clean frames (<= max_pulses) keeps Zigbee IR blasters fast and reliable.
+    Many Flipper raw captures accidentally hold the button down for 0.5-2 seconds,
+    appending short held-button repeat bursts (e.g. NEC 3-pulse repeats or Dyson
+    5-pulse -50ms repeats) or 3-15 duplicate frames. Stripping hold-repeat tails
+    ensures one UI tap always steps volume/speed/temperature by exactly one step.
     """
     cleaned = [int(abs(x)) for x in raw_values if int(abs(x)) > 0]
     if not cleaned:
         return []
 
+    # 1. Split into frames on long inter-frame space gaps (>= 20 ms at odd indices).
+    long_gaps = [i for i in range(1, len(cleaned), 2) if cleaned[i] >= 20_000]
+    if long_gaps:
+        frames: list[tuple[int, int]] = []
+        start = 0
+        for g in long_gaps:
+            frames.append((start, g))  # [start, g) is the pulse/space frame before gap g
+            start = g + 1
+        if start < len(cleaned):
+            frames.append((start, len(cleaned)))
+
+        first_len = frames[0][1] - frames[0][0]
+        if first_len >= 15 and len(frames) >= 2:
+            # Drop trailing short "button held" repeat bursts (<= 9 pulses each)
+            # that follow full data frames (e.g. Dyson 5-pulse or NEC 3-pulse repeats).
+            kept_end_idx = len(frames)
+            while kept_end_idx > 1:
+                f_start, f_end = frames[kept_end_idx - 1]
+                if (f_end - f_start) <= 9:
+                    kept_end_idx -= 1
+                else:
+                    break
+
+            # Cap multi-frame held captures at 2 complete frames (supports protocols
+            # like Dyson/Sony that send a 2-frame pair while preventing multi-jumps).
+            if kept_end_idx > 2:
+                kept_end_idx = 2
+
+            cut_end = frames[kept_end_idx - 1][1]
+            if cut_end >= 12:
+                cleaned = cleaned[:cut_end]
+
+    # 2. Enforce hard max_pulses budget for Zigbee IR blasters.
     if len(cleaned) > max_pulses:
-        # Look for large inter-frame gaps (>= 4500 us on space positions, odd indices)
         gap_indices = [i for i in range(1, len(cleaned), 2) if cleaned[i] >= 4500]
         if len(gap_indices) >= 2:
-            # Keep up to 2 complete frames if they fit inside max_pulses, else 1 frame.
             cut = gap_indices[1] + 1
             if cut > max_pulses:
                 cut = gap_indices[0] + 1
-            if cut >= 12 and cut <= max_pulses:
+            if 12 <= cut <= max_pulses:
                 cleaned = cleaned[:cut]
         if len(cleaned) > max_pulses:
             cleaned = cleaned[:max_pulses]

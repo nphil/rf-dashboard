@@ -577,3 +577,15 @@ def test_resolve_room_climate_prefers_area_entity_and_filters_outliers():
     office = _resolve_room_climate(hass, "Office", area_reg, dev_reg, ent_reg)
     assert office["temperature"] == 71.2
     assert office["temperature_entity_id"] == "sensor.office_ecobee_temperature"
+
+
+def test_trim_raw_timings_strips_dyson_held_button_repeat_tail():
+    # Simulates Dyson HP01 Flipper capture: 33-pulse frame 1 + 100ms gap +
+    # 33-pulse frame 2 + 13 trailing 5-pulse -50ms held-button repeat bursts (145 total)
+    frame = [2220, 730] + [750, 730] * 15 + [750]  # 33 entries
+    repeat_burst = [50600, 2220, 730, 750, 730, 750]  # gap + 5 entries
+    bloated = frame + [101000] + frame + repeat_burst * 13
+    assert len(bloated) == 145
+    trimmed = trim_raw_timings(bloated)
+    assert len(trimmed) == 67
+    assert trimmed[33] == -101000

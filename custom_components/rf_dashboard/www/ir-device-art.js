@@ -269,47 +269,49 @@ const SVG_SHAPES = {
   `,
 
   bladeless_purifier: () => `
-    <ellipse cx="120" cy="123" rx="46" ry="4.5" fill="currentColor" opacity="0.16"/>
-    <!-- Ambient purifying aura breathing softly inside the Air Multiplier loop -->
-    <ellipse class="ir-art-glow ir-anim-breathe" cx="120" cy="48" rx="34" ry="38" fill="var(--ir-accent)" opacity="0.14"/>
+    <ellipse cx="120" cy="126" rx="30" ry="3.5" fill="currentColor" opacity="0.16"/>
+    <!-- Ambient purifying aura breathing softly inside the tall slender Air Multiplier loop -->
+    <ellipse class="ir-art-glow ir-anim-breathe" cx="120" cy="43" rx="22" ry="36" fill="var(--ir-accent)" opacity="0.14"/>
 
-    <!-- Sculpted oval Dyson Air Multiplier loop (outer satin shell + recessed inner channel) -->
-    <rect x="94" y="10" width="52" height="72" rx="26" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-opacity="0.38" stroke-width="1.4"/>
-    <rect x="102.5" y="18.5" width="35" height="55" rx="17.5" fill="#0d1117" fill-opacity="0.58" stroke="currentColor" stroke-opacity="0.22" stroke-width="1"/>
+    <!-- Slender tall Dyson HP01 Air Multiplier oval loop (~4:1 real height-to-width proportion) -->
+    <rect x="105" y="6" width="30" height="74" rx="15" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-opacity="0.38" stroke-width="1.3"/>
+    <rect x="110.5" y="12" width="19" height="62" rx="9.5" fill="#0d1117" fill-opacity="0.60" stroke="currentColor" stroke-opacity="0.22" stroke-width="0.9"/>
     <!-- Inner illuminated airflow aperture lip -->
-    <rect class="ir-art-glow ir-anim-breathe" x="104.5" y="20.5" width="31" height="51" rx="15.5" fill="none" stroke="var(--ir-accent)" stroke-width="1.4" opacity="0.72"/>
+    <rect class="ir-art-glow ir-anim-breathe" x="111.8" y="13.5" width="16.4" height="59" rx="8.2" fill="none" stroke="var(--ir-accent)" stroke-width="1.25" opacity="0.72"/>
 
-    <!-- Neck collar + subtle LED temp readout (mirrors HP01 collar) -->
-    <path d="M98 81 C98 78 142 78 142 81 L145 90 L95 90 Z" fill="currentColor" fill-opacity="0.26" stroke="currentColor" stroke-opacity="0.32" stroke-width="1"/>
-    <rect x="112" y="81.5" width="16" height="7" rx="3" fill="#0d1117" opacity="0.74"/>
-    <text x="120" y="86.8" text-anchor="middle" font-size="6.4" font-weight="600" font-family="ui-monospace, monospace" fill="var(--ir-accent)" opacity="0.95">70</text>
+    <!-- Slim neck collar + micro LED numeric readout -->
+    <path d="M107 79 C107 77.5 133 77.5 133 79 L135 87 L105 87 Z" fill="currentColor" fill-opacity="0.27" stroke="currentColor" stroke-opacity="0.34" stroke-width="0.95"/>
+    <rect x="114.5" y="80" width="11" height="5.5" rx="2.2" fill="#0d1117" opacity="0.78"/>
+    <text x="120" y="84.3" text-anchor="middle" font-size="5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--ir-accent)" opacity="0.95">70</text>
 
-    <!-- 360° perforated cylindrical HEPA filter base -->
-    <rect x="94" y="90" width="52" height="29" rx="7" fill="currentColor" fill-opacity="0.20" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.2"/>
-    <g fill="currentColor" opacity="0.34">
-      <circle cx="102" cy="96" r="1.15"/><circle cx="108" cy="96" r="1.15"/><circle cx="114" cy="96" r="1.15"/><circle cx="120" cy="96" r="1.15"/><circle cx="126" cy="96" r="1.15"/><circle cx="132" cy="96" r="1.15"/><circle cx="138" cy="96" r="1.15"/>
-      <circle cx="105" cy="102" r="1.15"/><circle cx="111" cy="102" r="1.15"/><circle cx="117" cy="102" r="1.15"/><circle cx="123" cy="102" r="1.15"/><circle cx="129" cy="102" r="1.15"/><circle cx="135" cy="102" r="1.15"/>
-      <circle cx="102" cy="108" r="1.15"/><circle cx="108" cy="108" r="1.15"/><circle cx="114" cy="108" r="1.15"/><circle cx="120" cy="108" r="1.15"/><circle cx="126" cy="108" r="1.15"/><circle cx="132" cy="108" r="1.15"/><circle cx="138" cy="108" r="1.15"/>
-      <circle cx="105" cy="114" r="1.15"/><circle cx="111" cy="114" r="1.15"/><circle cx="117" cy="114" r="1.15"/><circle cx="123" cy="114" r="1.15"/><circle cx="129" cy="114" r="1.15"/><circle cx="135" cy="114" r="1.15"/>
+    <!-- Tall slender 360° micro-perforated cylindrical HEPA filter base -->
+    <rect x="105" y="87" width="30" height="35" rx="4.5" fill="currentColor" fill-opacity="0.20" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.15"/>
+    <g fill="currentColor" opacity="0.36">
+      <circle cx="110" cy="92.5" r="0.9"/><circle cx="115" cy="92.5" r="0.9"/><circle cx="120" cy="92.5" r="0.9"/><circle cx="125" cy="92.5" r="0.9"/><circle cx="130" cy="92.5" r="0.9"/>
+      <circle cx="112.5" cy="97.5" r="0.9"/><circle cx="117.5" cy="97.5" r="0.9"/><circle cx="122.5" cy="97.5" r="0.9"/><circle cx="127.5" cy="97.5" r="0.9"/>
+      <circle cx="110" cy="102.5" r="0.9"/><circle cx="115" cy="102.5" r="0.9"/><circle cx="120" cy="102.5" r="0.9"/><circle cx="125" cy="102.5" r="0.9"/><circle cx="130" cy="102.5" r="0.9"/>
+      <circle cx="112.5" cy="107.5" r="0.9"/><circle cx="117.5" cy="107.5" r="0.9"/><circle cx="122.5" cy="107.5" r="0.9"/><circle cx="127.5" cy="107.5" r="0.9"/>
+      <circle cx="110" cy="112.5" r="0.9"/><circle cx="115" cy="112.5" r="0.9"/><circle cx="120" cy="112.5" r="0.9"/><circle cx="125" cy="112.5" r="0.9"/><circle cx="130" cy="112.5" r="0.9"/>
+      <circle cx="112.5" cy="117.5" r="0.9"/><circle cx="117.5" cy="117.5" r="0.9"/><circle cx="122.5" cy="117.5" r="0.9"/><circle cx="127.5" cy="117.5" r="0.9"/>
     </g>
-    <!-- Base pedestal rim -->
-    <rect x="89" y="118" width="62" height="4" rx="2" fill="currentColor" opacity="0.34"/>
+    <!-- Weighted base pedestal disc -->
+    <rect x="100" y="121.5" width="40" height="3.2" rx="1.6" fill="currentColor" opacity="0.36"/>
 
-    <!-- Subtle animated laminar airflow streams gliding outward from the loop -->
-    <g class="ir-art-glow ir-anim-flow-l" fill="none" stroke="var(--ir-accent)" stroke-width="1.5" stroke-linecap="round">
-      <path d="M84 32 Q66 30 48 34"/>
-      <path d="M82 47 Q62 45 42 49"/>
-      <path d="M84 62 Q66 60 50 64"/>
+    <!-- Subtle animated laminar airflow streams gliding outward from the tall loop -->
+    <g class="ir-art-glow ir-anim-flow-l" fill="none" stroke="var(--ir-accent)" stroke-width="1.45" stroke-linecap="round">
+      <path d="M97 26 Q78 24 58 28"/>
+      <path d="M95 43 Q74 41 52 45"/>
+      <path d="M97 60 Q78 58 60 62"/>
     </g>
-    <g class="ir-art-glow ir-anim-flow-r" fill="none" stroke="var(--ir-accent)" stroke-width="1.5" stroke-linecap="round">
-      <path d="M156 32 Q174 30 192 34"/>
-      <path d="M158 47 Q178 45 198 49"/>
-      <path d="M156 62 Q174 60 190 64"/>
+    <g class="ir-art-glow ir-anim-flow-r" fill="none" stroke="var(--ir-accent)" stroke-width="1.45" stroke-linecap="round">
+      <path d="M143 26 Q162 24 182 28"/>
+      <path d="M145 43 Q166 41 188 45"/>
+      <path d="M143 60 Q162 58 180 62"/>
     </g>
     <!-- Gentle purified air micro-particles -->
-    <circle class="ir-art-glow ir-anim-float-1" cx="72" cy="40" r="1.6" fill="var(--ir-accent)" opacity="0.6"/>
-    <circle class="ir-art-glow ir-anim-float-2" cx="168" cy="54" r="1.6" fill="var(--ir-accent)" opacity="0.6"/>
-    <circle class="ir-art-glow ir-anim-float-1" cx="174" cy="36" r="1.2" fill="var(--ir-accent)" opacity="0.5"/>
+    <circle class="ir-art-glow ir-anim-float-1" cx="84" cy="34" r="1.4" fill="var(--ir-accent)" opacity="0.6"/>
+    <circle class="ir-art-glow ir-anim-float-2" cx="156" cy="52" r="1.4" fill="var(--ir-accent)" opacity="0.6"/>
+    <circle class="ir-art-glow ir-anim-float-1" cx="164" cy="31" r="1.15" fill="var(--ir-accent)" opacity="0.5"/>
   `,
 
   humidifier: () => `
