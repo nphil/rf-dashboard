@@ -2380,40 +2380,37 @@ class IrDashboardCard extends HTMLElement {
     });
 
     if (this._remotes.length === 0 && !this._loading) {
-      const dreoPreset = this._presets.find((p) => p.id === 'dreo_oil_heater');
       const starter = h('div', { class: 'ir-starter' },
         h('div', { class: 'ir-starter-hero' },
           h('div', {},
             h('div', { class: 'ir-starter-title', text: 'Create your first virtual remote' }),
             h('p', {
               class: 'ir-starter-body',
-              text: 'Choose a device type, import ready-made IR codes from your local library or teach buttons live from your physical remote, and deploy a clean handset card right here.',
+              text: 'Import ready-made IR codes from your local library or teach buttons live from your physical remote, then deploy a clean handset card right here.',
             }),
           ),
           h('div', { class: 'ir-starter-actions' },
-            dreoPreset
-              ? h('button', {
-                  class: 'ui-btn ui-btn-primary',
-                  type: 'button',
-                  on: { click: () => this._openWizard({ presetId: dreoPreset.id }) },
-                }, icon('mdi:radiator'), 'Set up Dreo Oil Heater')
-              : null,
+            h('button', {
+              class: 'ui-btn ui-btn-primary',
+              type: 'button',
+              on: { click: () => this._openManual(null, 'library') },
+            }, icon('mdi:database-search-outline'), libCount ? `Browse ${fmtCount(libCount)} IR remotes` : 'Browse IR library'),
             h('button', { class: 'ui-btn', type: 'button', on: { click: () => this._openWizard() } }, icon('mdi:magic-staff'), 'Start guided wizard'),
           ),
         ),
         h('div', { class: 'ir-starter-alt' },
-          h('button', { class: 'ir-starter-tile', type: 'button', on: { click: () => this._openManual(null, 'library') } },
-            h('span', { class: 'ir-starter-tile-ic' }, icon('mdi:database-search-outline')),
-            h('span', {},
-              h('div', { class: 'ir-starter-tile-t', text: 'Import from IR code library' }),
-              h('div', { class: 'ir-starter-tile-s', text: libCount ? `Browse ${fmtCount(libCount)} local remotes by category and brand, test codes live, and import.` : 'Install Flipper-IRDB + SmartIR locally and search 9,000+ remotes.' }),
-            ),
-          ),
           h('button', { class: 'ir-starter-tile', type: 'button', on: { click: () => this._openManual() } },
             h('span', { class: 'ir-starter-tile-ic' }, icon('mdi:tune-vertical')),
             h('span', {},
               h('div', { class: 'ir-starter-tile-t', text: 'Manual remote builder' }),
               h('div', { class: 'ir-starter-tile-s', text: 'Pick any device type, import a custom photo, customize buttons, or paste IR codes.' }),
+            ),
+          ),
+          h('button', { class: 'ir-starter-tile', type: 'button', on: { click: () => this._openLibrarySettings() } },
+            h('span', { class: 'ir-starter-tile-ic' }, icon('mdi:database-cog-outline')),
+            h('span', {},
+              h('div', { class: 'ir-starter-tile-t', text: 'IR code library & uploads' }),
+              h('div', { class: 'ir-starter-tile-s', text: libCount ? `${fmtCount(libCount)} remotes cached locally. Check for updates or upload custom .ir files.` : 'Install Flipper-IRDB + SmartIR locally or upload custom .ir files.' }),
             ),
           ),
         ),
@@ -2544,7 +2541,7 @@ class IrDashboardCard extends HTMLElement {
   _openWizard({ presetId = null, bridgeId = null, existing = null, startStep = 1 } = {}) {
     const draft = existing
       ? deepClone(existing)
-      : (presetId ? this._buildDraftFromPreset(presetId, bridgeId) : this._buildBlankDraft('oil_heater', bridgeId));
+      : (presetId ? this._buildDraftFromPreset(presetId, bridgeId) : this._buildBlankDraft('custom', bridgeId));
     const firstBtn = (draft.buttons || []).find((b) => b.kind !== 'divider');
     this._wizard = {
       step: startStep,

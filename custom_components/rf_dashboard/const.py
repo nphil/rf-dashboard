@@ -56,9 +56,9 @@ DEVICE_TYPES: list[dict[str, Any]] = [
 
 BUILT_IN_PRESETS: list[dict[str, Any]] = [
     {
-        "id": "dreo_oil_heater",
-        "name": "Dreo Oil Heater",
-        "description": "7-button oil-filled radiator handset (Power, +, Mode, -, Timer, Display, Mute)",
+        "id": "oil_heater",
+        "name": "Oil / Space Heater",
+        "description": "7-button heater handset (Power, +, Mode, -, Timer, Display, Mute)",
         "device_type": "oil_heater",
         "category": "heater",
         "icon": "mdi:radiator",

@@ -61,13 +61,13 @@ def _make_mock_hass(devices, entities, areas, states):
     return hass, dev_reg, ent_reg, area_reg
 
 
-def test_built_in_dreo_preset_matches_handset_layout():
-    dreo = next(p for p in BUILT_IN_PRESETS if p["id"] == "dreo_oil_heater")
-    assert dreo["columns"] == 2
-    assert dreo["chassis"] == "handset"
-    ids = [b["id"] for b in dreo["buttons"]]
+def test_built_in_heater_preset_matches_handset_layout():
+    heater = next(p for p in BUILT_IN_PRESETS if p["id"] == "oil_heater")
+    assert heater["columns"] == 2
+    assert heater["chassis"] == "handset"
+    ids = [b["id"] for b in heater["buttons"]]
     assert ids == ["power", "level_up", "mode", "level_down", "timer", "display", "mute"]
-    assert dreo["buttons"][0]["span"] == 2
+    assert heater["buttons"][0]["span"] == 2
 
 
 def test_parse_pronto_hex_valid_and_invalid():
