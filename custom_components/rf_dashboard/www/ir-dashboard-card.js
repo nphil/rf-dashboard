@@ -1178,6 +1178,10 @@ class IrDashboardCard extends HTMLElement {
     this._activePopover = null;
     this._roomPopups = new Set();
     this._browseTimer = null;
+    this._cardPool = new Map();
+    this._galleryEl = null;
+    this._lastBridgesKey = '';
+    this._lastFilterKey = '';
   }
 
   setConfig() {}
@@ -2203,18 +2207,16 @@ class IrDashboardCard extends HTMLElement {
   _renderLibrarySettings() {
     const ls = this._libSettings;
     if (!ls || !this._ui) return;
-    const { h, clear, icon, chip, createSegmented, toast } = this._ui;
+    const { h, icon, chip, createSegmented, toast } = this._ui;
     const dlg = this._libDlg;
+    const prevScroll = dlg.querySelector('.ir-dlg-body')?.scrollTop || 0;
     this._closeDeviceTypePopover();
-    clear(dlg);
 
     const status = this._libStatus;
 
-    dlg.append(
-      h('div', { class: 'ir-dlg-head' },
-        h('div', { class: 'ir-dlg-head-l' }, icon('mdi:database-cog-outline'), h('h2', { class: 'ir-dlg-title', text: 'IR code library' })),
-        h('button', { class: 'ir-close-btn', type: 'button', on: { click: () => dlg.close() } }, icon('mdi:close')),
-      ),
+    const head = h('div', { class: 'ir-dlg-head' },
+      h('div', { class: 'ir-dlg-head-l' }, icon('mdi:database-cog-outline'), h('h2', { class: 'ir-dlg-title', text: 'IR code library' })),
+      h('button', { class: 'ir-close-btn', type: 'button', on: { click: () => dlg.close() } }, icon('mdi:close')),
     );
 
     const body = h('div', { class: 'ir-dlg-body' });
@@ -2423,7 +2425,8 @@ class IrDashboardCard extends HTMLElement {
       h('span', { class: 'ui-meta', text: 'Stored locally in /config/rf_dashboard_irdb' }),
       h('button', { class: 'ui-btn', type: 'button', on: { click: () => dlg.close() } }, 'Done'),
     );
-    dlg.append(body, foot);
+    dlg.replaceChildren(head, body, foot);
+    if (prevScroll > 0) body.scrollTop = prevScroll;
   }
 
   // -------------------------------------------------------------------------
@@ -2476,81 +2479,101 @@ class IrDashboardCard extends HTMLElement {
       });
     }
 
-    // Bridges module
-    clear(this._bridgesBody);
+    // Bridges module (skip rebuild if unchanged; atomic replaceChildren avoids scroll collapse)
     this._bridgesCount.textContent = this._bridges.length ? `${this._bridges.length} discovered` : '';
-    if (!this._bridges.length && !this._loading) {
-      this._bridgesBody.append(h('p', {
-        class: 'ui-empty',
-        text: 'Any Zigbee2MQTT IR blaster (HOBEIAN ZG-IR01, Tuya ZS06, Moes UFO-R11), native Home Assistant infrared emitter, or learnable remote entity appears here automatically.',
-      }));
-    } else if (this._bridges.length) {
-      const grid = h('div', { class: 'ir-bridges-grid' });
-      for (const b of this._bridges) {
-        const remoteCount = this._remotes.filter((r) => r.bridge_id === b.bridge_id).length;
-        const pills = h('div', { class: 'ir-pills' });
-        pills.append(h('span', { class: 'ir-pill muted' }, ADAPTER_LABELS[b.adapter] || b.adapter));
-        if (b.telemetry?.temperature !== undefined) {
-          pills.append(h('span', { class: 'ir-pill' }, icon('mdi:thermometer'), `${Math.round(Number(b.telemetry.temperature) * 10) / 10}${b.telemetry.temperature_unit || ''}`));
-        }
-        if (b.telemetry?.humidity !== undefined) {
-          pills.append(h('span', { class: 'ir-pill' }, icon('mdi:water-percent'), `${Math.round(Number(b.telemetry.humidity))}%`));
-        }
-        if (b.telemetry?.battery !== undefined) {
-          pills.append(h('span', { class: 'ir-pill' }, icon('mdi:battery'), `${Math.round(Number(b.telemetry.battery))}%`));
-        }
-        if (b.capabilities?.supports_raw_timings) {
-          pills.append(h('span', { class: 'ir-pill muted' }, icon('mdi:waveform'), 'Raw timings'));
-        }
+    const bridgesKey = JSON.stringify({
+      loading: this._loading,
+      filterBridge: this._filterBridge,
+      bridges: this._bridges,
+      counts: this._bridges.map((b) => this._remotes.filter((r) => r.bridge_id === b.bridge_id).length),
+    });
+    if (bridgesKey !== this._lastBridgesKey) {
+      this._lastBridgesKey = bridgesKey;
+      if (!this._bridges.length && !this._loading) {
+        this._bridgesBody.replaceChildren(h('p', {
+          class: 'ui-empty',
+          text: 'Any Zigbee2MQTT IR blaster (HOBEIAN ZG-IR01, Tuya ZS06, Moes UFO-R11), native Home Assistant infrared emitter, or learnable remote entity appears here automatically.',
+        }));
+      } else if (this._bridges.length) {
+        const grid = h('div', { class: 'ir-bridges-grid' });
+        for (const b of this._bridges) {
+          const remoteCount = this._remotes.filter((r) => r.bridge_id === b.bridge_id).length;
+          const pills = h('div', { class: 'ir-pills' });
+          pills.append(h('span', { class: 'ir-pill muted' }, ADAPTER_LABELS[b.adapter] || b.adapter));
+          if (b.telemetry?.temperature !== undefined) {
+            pills.append(h('span', { class: 'ir-pill' }, icon('mdi:thermometer'), `${Math.round(Number(b.telemetry.temperature) * 10) / 10}${b.telemetry.temperature_unit || ''}`));
+          }
+          if (b.telemetry?.humidity !== undefined) {
+            pills.append(h('span', { class: 'ir-pill' }, icon('mdi:water-percent'), `${Math.round(Number(b.telemetry.humidity))}%`));
+          }
+          if (b.telemetry?.battery !== undefined) {
+            pills.append(h('span', { class: 'ir-pill' }, icon('mdi:battery'), `${Math.round(Number(b.telemetry.battery))}%`));
+          }
+          if (b.capabilities?.supports_raw_timings) {
+            pills.append(h('span', { class: 'ir-pill muted' }, icon('mdi:waveform'), 'Raw timings'));
+          }
 
-        grid.append(h('div', {
-          class: 'ir-bridge-card',
-          dataset: { selected: String(this._filterBridge === b.bridge_id) },
-        },
-          h('div', { class: 'ir-bridge-top' },
-            h('div', { class: 'ir-bridge-id' },
-              lamp(b.online ? 'ok' : 'down'),
-              h('div', {},
-                h('div', { class: 'ir-bridge-name', text: b.name }),
-                h('div', { class: 'ir-bridge-model', text: [b.manufacturer, b.model].filter(Boolean).join(' ') || 'IR bridge' }),
+          grid.append(h('div', {
+            class: 'ir-bridge-card',
+            dataset: { selected: String(this._filterBridge === b.bridge_id) },
+          },
+            h('div', { class: 'ir-bridge-top' },
+              h('div', { class: 'ir-bridge-id' },
+                lamp(b.online ? 'ok' : 'down'),
+                h('div', {},
+                  h('div', { class: 'ir-bridge-name', text: b.name }),
+                  h('div', { class: 'ir-bridge-model', text: [b.manufacturer, b.model].filter(Boolean).join(' ') || 'IR bridge' }),
+                ),
+              ),
+              chip(b.online ? 'ok' : 'down', b.online ? 'Online' : 'Offline'),
+            ),
+            pills,
+            h('div', { class: 'ir-bridge-foot' },
+              h('span', { class: 'ui-meta', text: `${remoteCount} remote${remoteCount === 1 ? '' : 's'} assigned` }),
+              h('div', { class: 'ir-row-actions' },
+                b.capabilities?.can_learn
+                  ? h('button', { class: 'ir-mini-btn', type: 'button', disabled: !b.online, on: { click: () => this._openSniffer(b) } }, icon('mdi:radar'), 'Test learn')
+                  : null,
+                h('button', { class: 'ir-mini-btn active', type: 'button', on: { click: () => this._openWizard({ bridgeId: b.bridge_id }) } }, icon('mdi:plus'), 'Add device'),
               ),
             ),
-            chip(b.online ? 'ok' : 'down', b.online ? 'Online' : 'Offline'),
-          ),
-          pills,
-          h('div', { class: 'ir-bridge-foot' },
-            h('span', { class: 'ui-meta', text: `${remoteCount} remote${remoteCount === 1 ? '' : 's'} assigned` }),
-            h('div', { class: 'ir-row-actions' },
-              b.capabilities?.can_learn
-                ? h('button', { class: 'ir-mini-btn', type: 'button', disabled: !b.online, on: { click: () => this._openSniffer(b) } }, icon('mdi:radar'), 'Test learn')
-                : null,
-              h('button', { class: 'ir-mini-btn active', type: 'button', on: { click: () => this._openWizard({ bridgeId: b.bridge_id }) } }, icon('mdi:plus'), 'Add device'),
-            ),
-          ),
-        ));
+          ));
+        }
+        this._bridgesBody.replaceChildren(grid);
+      } else {
+        this._bridgesBody.replaceChildren();
       }
-      this._bridgesBody.append(grid);
     }
 
-    // Virtual Remotes filters & gallery
-    clear(this._remotesFilterHost);
-    clear(this._remotesBody);
+    // Virtual Remotes filters (only rebuild when counts/bridges/active filter change)
     this._remotesCount.textContent = this._remotes.length ? `${deployedRemotes.length} deployed${draftRemotes.length ? `, ${draftRemotes.length} draft` : ''}` : '';
-
-    if (this._remotes.length > 0) {
-      if (draftRemotes.length > 0) {
-        const seg = createSegmented('Filter remotes', [
-          ['all', `All (${this._remotes.length})`],
-          ['deployed', `Deployed (${deployedRemotes.length})`],
-          ['drafts', `Drafts (${draftRemotes.length})`],
-        ], this._filterStatus, (id) => { this._filterStatus = id; this._renderMain(); });
-        this._remotesFilterHost.append(seg.el);
+    const filterKey = JSON.stringify([
+      this._remotes.length,
+      deployedRemotes.length,
+      draftRemotes.length,
+      this._filterStatus,
+      this._filterBridge,
+      this._bridges.map((b) => [b.bridge_id, b.area || b.name]),
+    ]);
+    if (filterKey !== this._lastFilterKey) {
+      this._lastFilterKey = filterKey;
+      const filterNodes = [];
+      if (this._remotes.length > 0) {
+        if (draftRemotes.length > 0) {
+          const seg = createSegmented('Filter remotes', [
+            ['all', `All (${this._remotes.length})`],
+            ['deployed', `Deployed (${deployedRemotes.length})`],
+            ['drafts', `Drafts (${draftRemotes.length})`],
+          ], this._filterStatus, (id) => { this._filterStatus = id; this._renderMain(); });
+          filterNodes.push(seg.el);
+        }
+        if (this._bridges.length > 1) {
+          const bOpts = [['all', 'All bridges'], ...this._bridges.map((b) => [b.bridge_id, b.area || b.name])];
+          const bSeg = createSegmented('Filter by bridge', bOpts, this._filterBridge, (id) => { this._filterBridge = id; this._renderMain(); });
+          filterNodes.push(bSeg.el);
+        }
       }
-      if (this._bridges.length > 1) {
-        const bOpts = [['all', 'All bridges'], ...this._bridges.map((b) => [b.bridge_id, b.area || b.name])];
-        const bSeg = createSegmented('Filter by bridge', bOpts, this._filterBridge, (id) => { this._filterBridge = id; this._renderMain(); });
-        this._remotesFilterHost.append(bSeg.el);
-      }
+      this._remotesFilterHost.replaceChildren(...filterNodes);
     }
 
     const visible = this._remotes.filter((r) => {
@@ -2561,6 +2584,8 @@ class IrDashboardCard extends HTMLElement {
     });
 
     if (this._remotes.length === 0 && !this._loading) {
+      this._galleryEl = null;
+      this._cardPool.clear();
       const starter = h('div', { class: 'ir-starter' },
         h('div', { class: 'ir-starter-hero' },
           h('div', {},
@@ -2596,13 +2621,32 @@ class IrDashboardCard extends HTMLElement {
           ),
         ),
       );
-      this._remotesBody.append(starter);
+      this._remotesBody.replaceChildren(starter);
     } else if (visible.length === 0) {
-      this._remotesBody.append(h('p', { class: 'ui-empty', text: 'No remotes match this filter.' }));
+      this._galleryEl = null;
+      this._remotesBody.replaceChildren(h('p', { class: 'ui-empty', text: 'No remotes match this filter.' }));
     } else {
-      const gallery = h('div', { class: 'ir-gallery' });
+      // Reuse existing <ir-remote-card> instances in place so pressing a button
+      // NEVER destroys the gallery or resets mobile scroll position!
+      const gallery = (this._galleryEl && this._galleryEl.parentNode === this._remotesBody)
+        ? this._galleryEl
+        : h('div', { class: 'ir-gallery' });
+
+      const visibleIds = new Set(visible.map((r) => r.id));
+      for (const [id, el] of this._cardPool.entries()) {
+        if (!visibleIds.has(id)) {
+          el.remove();
+          this._cardPool.delete(id);
+        }
+      }
+
+      const orderedCards = [];
       for (const remote of visible) {
-        const card = document.createElement('ir-remote-card');
+        let card = this._cardPool.get(remote.id);
+        if (!card) {
+          card = document.createElement('ir-remote-card');
+          this._cardPool.set(remote.id, card);
+        }
         card.data = {
           hass: this._hass,
           remote,
@@ -2617,9 +2661,18 @@ class IrDashboardCard extends HTMLElement {
             onCopyYaml: (rem) => this._openYamlDialog(rem),
           },
         };
-        gallery.append(card);
+        orderedCards.push(card);
       }
-      this._remotesBody.append(gallery);
+
+      const sameOrder = gallery.children.length === orderedCards.length
+        && orderedCards.every((el, i) => gallery.children[i] === el);
+      if (!sameOrder) {
+        gallery.replaceChildren(...orderedCards);
+      }
+      if (gallery.parentNode !== this._remotesBody) {
+        this._remotesBody.replaceChildren(gallery);
+      }
+      this._galleryEl = gallery;
     }
   }
 
@@ -2745,10 +2798,12 @@ class IrDashboardCard extends HTMLElement {
   _renderWizard() {
     const wiz = this._wizard;
     if (!wiz || !this._ui) return;
-    const { h, clear, icon, toast } = this._ui;
+    const { h, icon, toast } = this._ui;
     const dlg = this._wizardDlg;
+    const sameStep = wiz._lastRenderedStep === wiz.step;
+    const prevScroll = sameStep ? (dlg.querySelector('.ir-dlg-body')?.scrollTop || 0) : 0;
+    wiz._lastRenderedStep = wiz.step;
     this._closeDeviceTypePopover();
-    clear(dlg);
 
     const bridge = this._bridgeById(wiz.draft.bridge_id) || this._bridges[0] || null;
     const realButtons = (wiz.draft.buttons || []).filter((b) => b.kind !== 'divider');
@@ -3191,7 +3246,8 @@ class IrDashboardCard extends HTMLElement {
       ),
     );
 
-    dlg.append(head, stepsBar, body, foot);
+    dlg.replaceChildren(head, stepsBar, body, foot);
+    if (prevScroll > 0) body.scrollTop = prevScroll;
   }
 
   // -------------------------------------------------------------------------
@@ -3235,10 +3291,12 @@ class IrDashboardCard extends HTMLElement {
   _renderManual() {
     const man = this._manual;
     if (!man || !this._ui) return;
-    const { h, clear, icon, createSegmented, toast } = this._ui;
+    const { h, icon, createSegmented, toast } = this._ui;
     const dlg = this._manualDlg;
+    const sameTab = man._lastRenderedTab === man.activeTab;
+    const prevScroll = sameTab ? (dlg.querySelector('.ir-dlg-body')?.scrollTop || 0) : 0;
+    man._lastRenderedTab = man.activeTab;
     this._closeDeviceTypePopover();
-    clear(dlg);
 
     const bridge = this._bridgeById(man.draft.bridge_id) || this._bridges[0] || null;
     const curType = this._deviceTypeById(man.draft.device_type);
@@ -3760,7 +3818,8 @@ class IrDashboardCard extends HTMLElement {
       ),
     );
 
-    dlg.append(head, subbar, body, foot);
+    dlg.replaceChildren(head, subbar, body, foot);
+    if (prevScroll > 0) body.scrollTop = prevScroll;
   }
 
   // -------------------------------------------------------------------------

@@ -646,10 +646,18 @@ class IrRemoteCard extends HTMLElement {
     this._menuOpen = false;
     this._unsub = null;
     this._loadedOnce = false;
+    this._renderedSig = '';
+    this._outerEl = null;
+    this._subTextEl = null;
+    this._dotEl = null;
+    this._statusEl = null;
+    this._keyEls = new Map();
+    this._menuEl = null;
+    this._moreBtnEl = null;
     this._onDocClick = (ev) => {
       if (this._menuOpen && !ev.composedPath().includes(this.shadowRoot)) {
         this._menuOpen = false;
-        this._render();
+        this._patchLiveState();
       }
     };
   }
@@ -689,9 +697,102 @@ class IrRemoteCard extends HTMLElement {
     this._callbacks = payload?.callbacks || null;
     if (payload?.hass) this._hass = payload.hass;
     if (!ART) {
-      loadArt().then(() => this._render()).catch(() => {});
+      loadArt().then(() => { this._renderedSig = ''; this._render(); }).catch(() => {});
+    }
+    this._syncOrRender();
+  }
+
+  _structureSignature() {
+    const r = this._remote;
+    if (!r) return 'empty';
+    const isPlain = this.getAttribute('embedded') === 'plain';
+    return JSON.stringify({
+      standalone: this._standalone,
+      mode: this._mode,
+      isPlain,
+      hasCallbacks: Boolean(this._callbacks),
+      artReady: Boolean(ART?.renderDeviceSvgMarkup),
+      id: r.id || '',
+      name: r.name || '',
+      area: r.area || '',
+      icon: r.icon || '',
+      accent: r.accent || '',
+      device_type: r.device_type || '',
+      visual_mode: r.visual_mode || 'svg',
+      custom_image: r.custom_image ? `${r.custom_image.length}:${r.custom_image.slice(0, 32)}` : '',
+      image_fit: r.image_fit || 'contain',
+      columns: r.columns >= 3 ? 3 : 2,
+      chassis: r.chassis || 'handset',
+      deployed: r.deployed !== false,
+      show_bridge_sensors: r.show_bridge_sensors !== false,
+      bridge_name: this._bridge?.name || '',
+      buttons: (r.buttons || []).map((b) => [
+        b.id, b.kind || 'button', b.label || '', b.sublabel || '',
+        b.icon || '', b.span || 1, b.tone || 'default', Boolean(b.signal),
+      ]),
+    });
+  }
+
+  _syncOrRender() {
+    const sig = this._structureSignature();
+    if (sig === this._renderedSig && this._outerEl && this._outerEl.isConnected) {
+      this._patchLiveState();
+      return;
     }
     this._render();
+  }
+
+  _buildStatusText() {
+    if (this._statusText) return this._statusText;
+    const remote = this._remote;
+    if (!remote) return '';
+    const { learned, total } = countLearned(remote);
+    if (remote.last_sent?.label && remote.last_sent?.at) {
+      return `Last sent ${remote.last_sent.label}, ${formatRelative(remote.last_sent.at)}`;
+    }
+    if (total === 0) return 'No buttons added yet';
+    if (learned === total) return `${total} button${total === 1 ? '' : 's'} ready`;
+    return `${learned} of ${total} learned`;
+  }
+
+  _patchLiveState() {
+    if (!this._outerEl || !this._outerEl.isConnected) {
+      this._render();
+      return;
+    }
+    this._outerEl.dataset.firing = String(Boolean(this._firing));
+    if (this._dotEl) {
+      this._dotEl.dataset.online = this._bridge ? String(Boolean(this._bridge.online)) : 'false';
+    }
+    if (this._subTextEl) {
+      const nextSub = this._buildSubtitle() || 'No bridge assigned';
+      if (this._subTextEl.textContent !== nextSub) this._subTextEl.textContent = nextSub;
+    }
+    if (this._statusEl) {
+      this._statusEl.textContent = this._buildStatusText();
+      if (this._statusText && this._statusTone) {
+        this._statusEl.dataset.tone = this._statusTone;
+      } else {
+        delete this._statusEl.dataset.tone;
+      }
+    }
+    if (this._menuEl) {
+      this._menuEl.hidden = !this._menuOpen;
+    }
+    if (this._moreBtnEl) {
+      this._moreBtnEl.setAttribute('aria-expanded', String(this._menuOpen));
+    }
+    for (const [btnId, keyEl] of this._keyEls.entries()) {
+      if (this._mode === 'wizard' && this._selectedButtonId === btnId) {
+        keyEl.dataset.selected = 'true';
+      } else {
+        delete keyEl.dataset.selected;
+      }
+      if (this._sendingButtonId === btnId) keyEl.dataset.sending = 'true';
+      else delete keyEl.dataset.sending;
+      if (this._sentButtonId === btnId) keyEl.dataset.sent = 'true';
+      else delete keyEl.dataset.sent;
+    }
   }
 
   getCardSize() {
@@ -742,7 +843,7 @@ class IrRemoteCard extends HTMLElement {
     this._bridge = found
       ? bridges.find((b) => b.bridge_id === found.bridge_id) || bridges[0] || null
       : null;
-    this._render();
+    this._syncOrRender();
   }
 
   async _handleKeyPress(btn) {
@@ -760,7 +861,7 @@ class IrRemoteCard extends HTMLElement {
       } else {
         this._statusText = `${btn.label} is not learned yet — teach it in the IR tab`;
         this._statusTone = '';
-        this._render();
+        this._patchLiveState();
       }
       return;
     }
@@ -774,7 +875,7 @@ class IrRemoteCard extends HTMLElement {
     this._firing = true;
     this._statusText = `Sending ${btn.label}…`;
     this._statusTone = '';
-    this._render();
+    this._patchLiveState();
 
     try {
       const payload = this._mode === 'preview'
@@ -795,12 +896,12 @@ class IrRemoteCard extends HTMLElement {
       this._sentButtonId = btn.id;
       this._statusText = `Sent ${btn.label}, just now`;
       this._statusTone = 'ok';
-      this._render();
+      this._patchLiveState();
       setTimeout(() => {
         if (this._sentButtonId === btn.id) {
           this._sentButtonId = null;
           this._firing = false;
-          this._render();
+          this._patchLiveState();
         }
       }, 650);
     } catch (err) {
@@ -808,7 +909,7 @@ class IrRemoteCard extends HTMLElement {
       this._firing = false;
       this._statusText = err?.message || `Failed to send ${btn.label}`;
       this._statusTone = 'error';
-      this._render();
+      this._patchLiveState();
     }
   }
 
@@ -883,11 +984,18 @@ class IrRemoteCard extends HTMLElement {
   _render() {
     const root = this.shadowRoot;
     if (!root) return;
-    while (root.firstChild) root.removeChild(root.firstChild);
+
+    this._renderedSig = this._structureSignature();
+    this._outerEl = null;
+    this._subTextEl = null;
+    this._dotEl = null;
+    this._statusEl = null;
+    this._menuEl = null;
+    this._moreBtnEl = null;
+    this._keyEls = new Map();
 
     const style = document.createElement('style');
     style.textContent = REMOTE_CSS;
-    root.appendChild(style);
 
     const remote = this._remote;
     if (!remote) {
@@ -899,7 +1007,8 @@ class IrRemoteCard extends HTMLElement {
         ? `Remote "${this._config?.remote_id || ''}" was not found.`
         : 'No remote selected.';
       wrap.appendChild(empty);
-      root.appendChild(wrap);
+      this._outerEl = wrap;
+      root.replaceChildren(style, wrap);
       return;
     }
 
@@ -909,6 +1018,7 @@ class IrRemoteCard extends HTMLElement {
     const outer = document.createElement(this._standalone ? 'ha-card' : 'div');
     outer.className = 'ir-card-wrap';
     outer.dataset.firing = String(Boolean(this._firing));
+    this._outerEl = outer;
 
     // Header
     if (!isPlain) {
@@ -936,6 +1046,7 @@ class IrRemoteCard extends HTMLElement {
       const dot = document.createElement('span');
       dot.className = 'ir-dot';
       dot.dataset.online = this._bridge ? String(Boolean(this._bridge.online)) : 'false';
+      this._dotEl = dot;
       sub.appendChild(dot);
 
       const subText = document.createElement('span');
@@ -983,48 +1094,49 @@ class IrRemoteCard extends HTMLElement {
         moreBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           this._menuOpen = !this._menuOpen;
-          this._render();
+          this._patchLiveState();
         });
+        this._moreBtnEl = moreBtn;
 
         actions.append(editBtn, moreBtn);
 
-        if (this._menuOpen) {
-          const menu = document.createElement('div');
-          menu.className = 'ir-menu';
-          menu.setAttribute('role', 'menu');
-          const items = [
-            { icon: 'mdi:magic-staff', label: 'Teach in wizard', fn: () => this._callbacks?.onWizard?.(remote) },
-            { icon: 'mdi:tune-vertical', label: 'Manual builder', fn: () => this._callbacks?.onEdit?.(remote) },
-            { icon: 'mdi:content-copy', label: 'Copy card YAML', fn: () => this._callbacks?.onCopyYaml?.(remote) },
-            { icon: 'mdi:content-duplicate', label: 'Duplicate remote', fn: () => this._callbacks?.onDuplicate?.(remote) },
-            { sep: true },
-            { icon: 'mdi:delete-outline', label: 'Delete remote', danger: true, fn: () => this._callbacks?.onDelete?.(remote) },
-          ];
-          for (const item of items) {
-            if (item.sep) {
-              const sep = document.createElement('div');
-              sep.className = 'ir-menu-sep';
-              menu.appendChild(sep);
-              continue;
-            }
-            const mi = document.createElement('button');
-            mi.type = 'button';
-            mi.className = `ir-menu-item${item.danger ? ' danger' : ''}`;
-            const ic = document.createElement('ha-icon');
-            ic.setAttribute('icon', item.icon);
-            const lbl = document.createElement('span');
-            lbl.textContent = item.label;
-            mi.append(ic, lbl);
-            mi.addEventListener('click', (ev) => {
-              ev.stopPropagation();
-              this._menuOpen = false;
-              this._render();
-              item.fn();
-            });
-            menu.appendChild(mi);
+        const menu = document.createElement('div');
+        menu.className = 'ir-menu';
+        menu.setAttribute('role', 'menu');
+        menu.hidden = !this._menuOpen;
+        const items = [
+          { icon: 'mdi:magic-staff', label: 'Teach in wizard', fn: () => this._callbacks?.onWizard?.(this._remote) },
+          { icon: 'mdi:tune-vertical', label: 'Manual builder', fn: () => this._callbacks?.onEdit?.(this._remote) },
+          { icon: 'mdi:content-copy', label: 'Copy card YAML', fn: () => this._callbacks?.onCopyYaml?.(this._remote) },
+          { icon: 'mdi:content-duplicate', label: 'Duplicate remote', fn: () => this._callbacks?.onDuplicate?.(this._remote) },
+          { sep: true },
+          { icon: 'mdi:delete-outline', label: 'Delete remote', danger: true, fn: () => this._callbacks?.onDelete?.(this._remote) },
+        ];
+        for (const item of items) {
+          if (item.sep) {
+            const sep = document.createElement('div');
+            sep.className = 'ir-menu-sep';
+            menu.appendChild(sep);
+            continue;
           }
-          actions.appendChild(menu);
+          const mi = document.createElement('button');
+          mi.type = 'button';
+          mi.className = `ir-menu-item${item.danger ? ' danger' : ''}`;
+          const ic = document.createElement('ha-icon');
+          ic.setAttribute('icon', item.icon);
+          const lbl = document.createElement('span');
+          lbl.textContent = item.label;
+          mi.append(ic, lbl);
+          mi.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            this._menuOpen = false;
+            this._patchLiveState();
+            item.fn();
+          });
+          menu.appendChild(mi);
         }
+        this._menuEl = menu;
+        actions.appendChild(menu);
         head.appendChild(actions);
       }
       outer.appendChild(head);
@@ -1142,6 +1254,7 @@ class IrRemoteCard extends HTMLElement {
       }
 
       key.addEventListener('click', () => this._handleKeyPress(btn));
+      this._keyEls.set(btn.id, key);
       grid.appendChild(key);
     }
 
@@ -1158,21 +1271,11 @@ class IrRemoteCard extends HTMLElement {
 
       const status = document.createElement('span');
       status.className = 'ir-foot-status';
-      if (this._statusText) {
-        status.textContent = this._statusText;
-        if (this._statusTone) status.dataset.tone = this._statusTone;
-      } else {
-        const { learned, total } = countLearned(remote);
-        if (remote.last_sent?.label && remote.last_sent?.at) {
-          status.textContent = `Last sent ${remote.last_sent.label}, ${formatRelative(remote.last_sent.at)}`;
-        } else if (total === 0) {
-          status.textContent = 'No buttons added yet';
-        } else if (learned === total) {
-          status.textContent = `${total} button${total === 1 ? '' : 's'} ready`;
-        } else {
-          status.textContent = `${learned} of ${total} learned`;
-        }
+      status.textContent = this._buildStatusText();
+      if (this._statusText && this._statusTone) {
+        status.dataset.tone = this._statusTone;
       }
+      this._statusEl = status;
 
       foot.appendChild(status);
       if (this._bridge?.name) {
@@ -1184,7 +1287,7 @@ class IrRemoteCard extends HTMLElement {
       outer.appendChild(foot);
     }
 
-    root.appendChild(outer);
+    root.replaceChildren(style, outer);
   }
 }
 
