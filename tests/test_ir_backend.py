@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.rf_dashboard.const import BUILT_IN_PRESETS, DOMAIN
+from custom_components.rf_dashboard.const import BUILT_IN_PRESETS, DEVICE_TYPES, DOMAIN
 from custom_components.rf_dashboard.ir_bridges import (
     IrBridgeManager,
     discover_bridges,
@@ -109,6 +109,41 @@ def test_normalize_remote_validates_and_normalizes_timings():
 
     with pytest.raises(ValueError):
         normalize_remote({"name": "   "})
+
+
+def test_device_types_and_custom_image_validation():
+    assert len(DEVICE_TYPES) >= 15
+    assert all(d["icon"].startswith("mdi:") for d in DEVICE_TYPES)
+
+    # Valid data URL is kept and visual_mode="image" persists
+    valid_img = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA="
+    rem = normalize_remote(
+        {
+            "name": "Office Heater",
+            "device_type": "oil_heater",
+            "visual_mode": "image",
+            "custom_image": valid_img,
+            "image_fit": "cover",
+            "buttons": [],
+        }
+    )
+    assert rem["device_type"] == "oil_heater"
+    assert rem["visual_mode"] == "image"
+    assert rem["custom_image"] == valid_img
+    assert rem["image_fit"] == "cover"
+
+    # Untrusted URL scheme is stripped and visual_mode falls back to svg
+    bad = normalize_remote(
+        {
+            "name": "Bad Image",
+            "device_type": "tv",
+            "visual_mode": "image",
+            "custom_image": "https://evil.example/x.png",
+            "buttons": [],
+        }
+    )
+    assert bad["custom_image"] == ""
+    assert bad["visual_mode"] == "svg"
 
 
 @pytest.mark.asyncio

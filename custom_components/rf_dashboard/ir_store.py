@@ -13,7 +13,9 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     DEFAULT_MODULATION_HZ,
+    DEVICE_TYPES,
     EVENT_REMOTES_UPDATED,
+    MAX_IMAGE_DATA_URL_LEN,
     MAX_REPEATS,
     STORAGE_KEY,
     STORAGE_VERSION,
@@ -22,6 +24,18 @@ from .const import (
 VALID_CHASSIS = {"handset", "compact", "grid"}
 VALID_TONES = {"default", "accent", "muted", "danger"}
 VALID_KINDS = {"button", "divider"}
+VALID_VISUAL_MODES = {"svg", "image", "none"}
+VALID_IMAGE_FITS = {"contain", "cover"}
+VALID_DEVICE_TYPES = {d["id"] for d in DEVICE_TYPES}
+_CATEGORY_TO_DEVICE_TYPE = {
+    "heater": "oil_heater",
+    "fan": "tower_fan",
+    "climate": "ac",
+    "media": "tv",
+    "audio": "soundbar",
+    "light": "led_strip",
+    "custom": "custom",
+}
 
 
 def _utc_now() -> str:
@@ -218,11 +232,57 @@ def normalize_remote(
         except (TypeError, ValueError):
             pass
 
+    category = _clean_str(raw.get("category"), max_len=32, default="custom")
+    raw_device_type = _clean_str(
+        raw.get("device_type"),
+        max_len=32,
+        default=(existing or {}).get("device_type")
+        or _CATEGORY_TO_DEVICE_TYPE.get(category, "custom"),
+    )
+    device_type = raw_device_type if raw_device_type in VALID_DEVICE_TYPES else "custom"
+
+    visual_mode = _clean_str(
+        raw.get("visual_mode"),
+        max_len=16,
+        default=(existing or {}).get("visual_mode", "svg"),
+    )
+    if visual_mode not in VALID_VISUAL_MODES:
+        visual_mode = "svg"
+
+    image_fit = _clean_str(
+        raw.get("image_fit"),
+        max_len=16,
+        default=(existing or {}).get("image_fit", "contain"),
+    )
+    if image_fit not in VALID_IMAGE_FITS:
+        image_fit = "contain"
+
+    custom_image_raw = raw.get(
+        "custom_image", (existing or {}).get("custom_image", "")
+    )
+    custom_image = ""
+    if isinstance(custom_image_raw, str):
+        candidate = custom_image_raw.strip()
+        if (
+            candidate.startswith(
+                ("data:image/webp;base64,", "data:image/png;base64,", "data:image/jpeg;base64,")
+            )
+            and len(candidate) <= MAX_IMAGE_DATA_URL_LEN
+        ):
+            custom_image = candidate
+
+    if visual_mode == "image" and not custom_image:
+        visual_mode = "svg"
+
     return {
         "id": remote_id,
         "name": name,
         "area": _clean_str(raw.get("area"), max_len=64),
-        "category": _clean_str(raw.get("category"), max_len=32, default="custom"),
+        "category": category,
+        "device_type": device_type,
+        "visual_mode": visual_mode,
+        "custom_image": custom_image,
+        "image_fit": image_fit,
         "icon": icon,
         "accent": accent,
         "chassis": chassis,

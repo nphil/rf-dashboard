@@ -11,7 +11,13 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import ACCENT_SWATCHES, BUILT_IN_PRESETS, DEFAULT_LEARN_TIMEOUT, DOMAIN
+from .const import (
+    ACCENT_SWATCHES,
+    BUILT_IN_PRESETS,
+    DEFAULT_LEARN_TIMEOUT,
+    DEVICE_TYPES,
+    DOMAIN,
+)
 from .ir_bridges import IrBridgeManager, discover_bridges
 from .ir_store import IrRemoteStore
 
@@ -61,6 +67,7 @@ def ws_ir_list(
             "bridges": bridges,
             "remotes": store.list_remotes(),
             "presets": BUILT_IN_PRESETS,
+            "device_types": DEVICE_TYPES,
             "accents": ACCENT_SWATCHES,
         },
     )

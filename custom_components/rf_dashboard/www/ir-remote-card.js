@@ -1,19 +1,20 @@
 // Virtual IR Remote Card — standalone Lovelace card & embedded preview/controller.
-// Zero-dependency ES module + Shadow DOM. Shares visual tokens with ./rf-dashboard-ui.js
-// and adopts the tactile hardware-authentic craft of OpenGarden & Kibble cards.
+// Zero-dependency ES module + Shadow DOM. Renders an OpenGarden/Kibble-inspired
+// architectural device stage (bespoke SVG per device type or smartly-fitted custom
+// photo) paired with a tactile infrared handset keypad.
 
 const CARD_TAG = 'ir-remote-card';
 const VERSION_QUERY = new URL(import.meta.url).search;
-let uiPromise = null;
+let artPromise = null;
+let ART = null;
 
-function loadUi() {
-  if (!uiPromise) {
-    uiPromise = import(new URL(`./rf-dashboard-ui.js${VERSION_QUERY}`, import.meta.url).href).catch((err) => {
-      uiPromise = null;
-      throw err;
-    });
+function loadArt() {
+  if (!artPromise) {
+    artPromise = import(new URL(`./ir-device-art.js${VERSION_QUERY}`, import.meta.url).href)
+      .then((mod) => { ART = mod; return mod; })
+      .catch((err) => { artPromise = null; throw err; });
   }
-  return uiPromise;
+  return artPromise;
 }
 
 function escapeText(value) {
@@ -45,7 +46,6 @@ const REMOTE_CSS = `
   display: block;
   container-type: inline-size;
   --ir-accent: #E87B35;
-  --ir-accent-ink: #ffffff;
   --ir-surface: var(--ha-card-background, var(--card-background-color, #1c1f24));
   --ir-ink: var(--primary-text-color, #eef1f5);
   --ir-muted: var(--secondary-text-color, #9aa4b2);
@@ -96,15 +96,14 @@ ha-icon { display: inline-flex; flex: none; }
   min-width: 0;
 }
 .ir-badge {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
   flex: none;
   color: var(--ir-accent);
   background: color-mix(in srgb, var(--ir-accent) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ir-accent) 24%, transparent);
 }
 .ir-badge ha-icon { --mdc-icon-size: 20px; }
 
@@ -119,7 +118,7 @@ ha-icon { display: inline-flex; flex: none; }
   font-size: 15.5px;
   font-weight: 600;
   line-height: 20px;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -172,7 +171,7 @@ ha-icon { display: inline-flex; flex: none; }
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+  transition: background 150ms ease, color 150ms ease;
 }
 .ir-icon-btn ha-icon { --mdc-icon-size: 18px; }
 .ir-icon-btn:hover {
@@ -219,68 +218,144 @@ ha-icon { display: inline-flex; flex: none; }
 .ir-menu-item.danger ha-icon { color: var(--ir-err); }
 .ir-menu-sep { height: 1px; margin: 4px 6px; background: var(--ir-line); }
 
-/* Handset Stage — inspired by OpenGarden's recessed architectural stage */
+/* Responsive Body: stacked on narrow gallery tiles, split hero+keypad on wide standalone cards */
+.ir-body {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  flex: 1 1 auto;
+  align-items: stretch;
+}
+@container (min-width: 470px) {
+  .ir-body[data-has-visual="true"] {
+    grid-template-columns: minmax(176px, 0.86fr) minmax(0, 1.14fr);
+    gap: 16px;
+    align-items: center;
+  }
+}
+
+/* Architectural Device Visual Stage (OpenGarden-inspired) */
+.ir-visual-stage {
+  position: relative;
+  border-radius: 13px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 112px;
+  padding: 8px 10px;
+  background:
+    radial-gradient(
+      ellipse 78% 60% at 50% 42%,
+      color-mix(in srgb, var(--ir-accent) var(--ir-glow, 9%), transparent),
+      transparent 74%
+    ),
+    var(--soft-recess, color-mix(in srgb, var(--ir-ink) 4.5%, var(--ir-surface)));
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 8%, transparent);
+  transition: background 220ms ease;
+}
+@container (min-width: 470px) {
+  .ir-body[data-has-visual="true"] .ir-visual-stage {
+    min-height: 224px;
+    height: 100%;
+    padding: 14px;
+  }
+}
+.ir-visual-stage[data-has-image="true"][data-fit="cover"] {
+  padding: 0;
+}
+.ir-card-wrap[data-firing="true"] .ir-visual-stage {
+  --ir-glow: 24%;
+}
+
+.ir-art-svg {
+  width: 100%;
+  max-width: 214px;
+  height: auto;
+  display: block;
+  color: var(--ir-ink);
+}
+.ir-art-glow {
+  transition: opacity 200ms ease-out;
+}
+.ir-card-wrap[data-firing="true"] .ir-art-glow {
+  opacity: 1 !important;
+}
+
+.ir-custom-img {
+  display: block;
+  width: 100%;
+  max-height: 122px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+@container (min-width: 470px) {
+  .ir-body[data-has-visual="true"] .ir-custom-img {
+    max-height: 214px;
+  }
+}
+.ir-visual-stage[data-fit="cover"] .ir-custom-img {
+  height: 100%;
+  max-height: 144px;
+  object-fit: cover;
+  border-radius: 0;
+}
+@container (min-width: 470px) {
+  .ir-body[data-has-visual="true"] .ir-visual-stage[data-fit="cover"] .ir-custom-img {
+    max-height: 260px;
+  }
+}
+
+/* Handset Stage */
 .ir-stage {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 18px 14px 16px;
-  border-radius: 14px;
-  background:
-    radial-gradient(
-      ellipse 78% 50% at 50% 10%,
-      color-mix(in srgb, var(--ir-accent) var(--ir-glow, 7%), transparent),
-      transparent 72%
-    ),
-    var(--soft-recess, color-mix(in srgb, var(--ir-ink) 4%, var(--ir-surface)));
-  border: 1px solid color-mix(in srgb, var(--ir-ink) 8%, transparent);
-  box-shadow: var(--soft-shadow-inset, none);
-  transition: background 220ms ease;
-  flex: 1 1 auto;
+  padding: 12px 10px;
+  border-radius: 13px;
+  background: var(--soft-recess, color-mix(in srgb, var(--ir-ink) 3.5%, var(--ir-surface)));
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 7%, transparent);
 }
-.ir-stage[data-firing="true"] {
-  --ir-glow: 22%;
+.ir-body[data-has-visual="true"] .ir-stage {
+  background: transparent;
+  border: 0;
+  padding: 0;
 }
 
 /* Physical Handset Shell */
 .ir-handset {
   position: relative;
   width: 100%;
-  max-width: 248px;
-  border-radius: 26px;
-  padding: 12px 12px 18px;
+  max-width: 256px;
+  border-radius: 22px;
+  padding: 10px 10px 14px;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--ir-ink) 9%, var(--ir-surface)) 0%,
-    color-mix(in srgb, var(--ir-ink) 4%, var(--ir-surface)) 55%,
-    color-mix(in srgb, var(--ir-ink) 8%, var(--ir-surface)) 100%
+    color-mix(in srgb, var(--ir-ink) 7%, var(--ir-surface)) 0%,
+    color-mix(in srgb, var(--ir-ink) 3.5%, var(--ir-surface)) 100%
   );
-  border: 1px solid color-mix(in srgb, var(--ir-ink) 14%, transparent);
-  box-shadow:
-    0 12px 26px -12px rgba(0, 0, 0, 0.36),
-    inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 13%, transparent);
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: 8px;
 }
 .ir-handset[data-cols="3"] {
   max-width: 296px;
 }
 .ir-handset[data-chassis="compact"] {
   max-width: 100%;
-  border-radius: 18px;
-  padding: 10px 10px 12px;
+  border-radius: 16px;
+  padding: 9px 9px 10px;
 }
 .ir-handset[data-chassis="grid"] {
   max-width: 100%;
-  border-radius: 14px;
-  padding: 8px;
+  border-radius: 12px;
+  padding: 0;
   background: transparent;
   border: 0;
-  box-shadow: none;
 }
 
 /* Top IR Emitter Window & Pulse Waves */
@@ -289,31 +364,30 @@ ha-icon { display: inline-flex; flex: none; }
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 14px;
+  height: 12px;
 }
 .ir-handset[data-chassis="grid"] .ir-emitter-bar {
-  height: 8px;
+  height: 6px;
 }
 .ir-lens {
   position: relative;
-  width: 34px;
-  height: 7px;
+  width: 32px;
+  height: 6px;
   border-radius: 999px;
   background: color-mix(in srgb, #0b0d10 75%, var(--ir-surface));
-  border: 1px solid color-mix(in srgb, var(--ir-ink) 14%, transparent);
   display: grid;
   place-items: center;
 }
 .ir-diode {
-  width: 5px;
-  height: 5px;
+  width: 4.5px;
+  height: 4.5px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--ir-accent) 45%, #3a1a1a);
+  background: color-mix(in srgb, var(--ir-accent) 42%, #3a1a1a);
   transition: background 140ms ease, box-shadow 140ms ease;
 }
-.ir-stage[data-firing="true"] .ir-diode {
+.ir-card-wrap[data-firing="true"] .ir-diode {
   background: var(--ir-accent);
-  box-shadow: 0 0 10px 2px var(--ir-accent);
+  box-shadow: 0 0 8px 2px var(--ir-accent);
 }
 .ir-waves {
   position: absolute;
@@ -332,45 +406,35 @@ ha-icon { display: inline-flex; flex: none; }
   stroke-linecap: round;
   opacity: 0;
 }
-.ir-stage[data-firing="true"] .ir-wave-1 {
-  animation: ir-pulse 520ms ease-out 1;
+.ir-card-wrap[data-firing="true"] .ir-wave-1 {
+  animation: ir-pulse 480ms cubic-bezier(0.16, 1, 0.3, 1) 1;
 }
-.ir-stage[data-firing="true"] .ir-wave-2 {
-  animation: ir-pulse 520ms ease-out 110ms 1;
+.ir-card-wrap[data-firing="true"] .ir-wave-2 {
+  animation: ir-pulse 480ms cubic-bezier(0.16, 1, 0.3, 1) 100ms 1;
 }
 @keyframes ir-pulse {
   0% { opacity: 0.9; transform: translateY(3px) scale(0.85); transform-origin: 27px 18px; }
   100% { opacity: 0; transform: translateY(-4px) scale(1.22); transform-origin: 27px 18px; }
 }
 
-/* Brushed Inner Key Bezel (inspired by the brushed recessed plate on the Dreo remote) */
+/* Satin Recessed Key Bezel */
 .ir-bezel {
   position: relative;
-  border-radius: 16px;
-  padding: 10px;
-  background:
-    repeating-linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--ir-ink) 2.2%, transparent) 0px,
-      color-mix(in srgb, var(--ir-ink) 2.2%, transparent) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    color-mix(in srgb, var(--ir-ink) 6%, var(--ir-surface));
-  border: 1px solid color-mix(in srgb, var(--ir-ink) 11%, transparent);
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.14);
+  border-radius: 14px;
+  padding: 8px;
+  background: color-mix(in srgb, var(--ir-ink) 5%, var(--ir-surface));
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 9%, transparent);
 }
 .ir-handset[data-chassis="grid"] .ir-bezel {
   background: transparent;
   border: 0;
-  box-shadow: none;
   padding: 0;
 }
 
 .ir-grid {
   display: grid;
   grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
-  gap: 8px;
+  gap: 7px;
 }
 
 .ir-divider {
@@ -394,12 +458,12 @@ ha-icon { display: inline-flex; flex: none; }
 .ir-key {
   position: relative;
   appearance: none;
-  border: 1px solid color-mix(in srgb, var(--ir-ink) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 12%, transparent);
   background: var(--ir-surface);
   color: var(--ir-ink);
-  border-radius: 13px;
-  min-height: 50px;
-  padding: 8px 6px;
+  border-radius: 11px;
+  min-height: 48px;
+  padding: 7px 6px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -407,21 +471,16 @@ ha-icon { display: inline-flex; flex: none; }
   gap: 3px;
   cursor: pointer;
   text-align: center;
-  box-shadow:
-    0 2px 5px rgba(0, 0, 0, 0.15),
-    inset 0 1px 0 color-mix(in srgb, #ffffff 14%, transparent);
   transition:
     transform 110ms ease,
     background-color 150ms ease,
     border-color 150ms ease,
-    box-shadow 150ms ease,
-    opacity 150ms ease;
+    box-shadow 150ms ease;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
 .ir-key ha-icon {
-  --mdc-icon-size: 20px;
-  transition: transform 120ms ease, color 150ms ease;
+  --mdc-icon-size: 19px;
 }
 .ir-key-label {
   font-size: 11.5px;
@@ -436,9 +495,9 @@ ha-icon { display: inline-flex; flex: none; }
   grid-column: 1 / -1;
   flex-direction: row;
   gap: 8px;
-  min-height: 46px;
+  min-height: 44px;
   padding: 8px 14px;
-  border-radius: 14px;
+  border-radius: 12px;
 }
 .ir-key[data-span="full"] .ir-key-label {
   font-size: 13px;
@@ -449,17 +508,16 @@ ha-icon { display: inline-flex; flex: none; }
 }
 
 .ir-key:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ir-accent) 9%, var(--ir-surface));
-  border-color: color-mix(in srgb, var(--ir-accent) 36%, transparent);
+  background: color-mix(in srgb, var(--ir-accent) 10%, var(--ir-surface));
+  border-color: color-mix(in srgb, var(--ir-accent) 40%, transparent);
 }
 .ir-key:active:not(:disabled) {
-  transform: translateY(1.5px) scale(0.985);
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.22);
+  transform: translateY(1px) scale(0.985);
 }
 
 /* Primary accent key (e.g. Power) */
 .ir-key[data-tone="accent"] {
-  background: color-mix(in srgb, var(--ir-accent) 16%, var(--ir-surface));
+  background: color-mix(in srgb, var(--ir-accent) 15%, var(--ir-surface));
   border-color: color-mix(in srgb, var(--ir-accent) 42%, transparent);
   color: var(--ir-ink);
 }
@@ -467,7 +525,7 @@ ha-icon { display: inline-flex; flex: none; }
   color: var(--ir-accent);
 }
 .ir-key[data-tone="accent"]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ir-accent) 24%, var(--ir-surface));
+  background: color-mix(in srgb, var(--ir-accent) 23%, var(--ir-surface));
 }
 .ir-key[data-tone="danger"] ha-icon {
   color: var(--ir-err);
@@ -478,7 +536,6 @@ ha-icon { display: inline-flex; flex: none; }
   border-style: dashed;
   border-color: color-mix(in srgb, var(--ir-ink) 22%, transparent);
   background: color-mix(in srgb, var(--ir-ink) 2%, transparent);
-  box-shadow: none;
   color: var(--ir-muted);
 }
 .ir-key[data-learned="false"]:hover:not(:disabled) {
@@ -493,55 +550,31 @@ ha-icon { display: inline-flex; flex: none; }
   font-size: 9.5px;
   font-weight: 600;
   color: var(--ir-accent);
-  opacity: 0.9;
 }
 
-/* Learned checkmark dot in Wizard selection mode */
 .ir-learned-dot {
   position: absolute;
   top: 5px;
   right: 5px;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--ir-ok);
-  box-shadow: 0 0 0 2px var(--ir-surface);
 }
 
-/* Active selection ring in Wizard */
 .ir-key[data-selected="true"] {
   border-style: solid;
   border-color: var(--ir-accent);
-  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ir-accent) 34%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ir-accent) 34%, transparent);
   color: var(--ir-ink);
 }
 
-/* Sending / Sent feedback */
 .ir-key[data-sending="true"] {
   border-color: var(--ir-accent);
-  background: color-mix(in srgb, var(--ir-accent) 26%, var(--ir-surface));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ir-accent) 28%, transparent);
+  background: color-mix(in srgb, var(--ir-accent) 24%, var(--ir-surface));
 }
 .ir-key[data-sent="true"] {
   border-color: var(--ir-ok);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ir-ok) 26%, transparent);
-}
-
-/* Handset lower chin (matches Dreo candybar proportion cleanly) */
-.ir-chin {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding-top: 8px;
-  min-height: 22px;
-  color: color-mix(in srgb, var(--ir-ink) 26%, transparent);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-.ir-handset[data-chassis="compact"] .ir-chin,
-.ir-handset[data-chassis="grid"] .ir-chin {
-  display: none;
 }
 
 /* Footer status bar */
@@ -584,11 +617,11 @@ ha-icon { display: inline-flex; flex: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ir-stage[data-firing="true"] .ir-wave-1,
-  .ir-stage[data-firing="true"] .ir-wave-2 {
+  .ir-card-wrap[data-firing="true"] .ir-wave-1,
+  .ir-card-wrap[data-firing="true"] .ir-wave-2 {
     animation: none !important;
   }
-  .ir-key { transition: none !important; }
+  .ir-key, .ir-art-glow { transition: none !important; }
 }
 `;
 
@@ -625,6 +658,7 @@ class IrRemoteCard extends HTMLElement {
     }
     this._config = { ...config };
     this._standalone = true;
+    loadArt().then(() => this._render()).catch(() => {});
     this._render();
     if (this._hass) this._loadStandalone();
   }
@@ -645,6 +679,9 @@ class IrRemoteCard extends HTMLElement {
     this._selectedButtonId = payload?.selectedButtonId || null;
     this._callbacks = payload?.callbacks || null;
     if (payload?.hass) this._hass = payload.hass;
+    if (!ART) {
+      loadArt().then(() => this._render()).catch(() => {});
+    }
     this._render();
   }
 
@@ -654,6 +691,7 @@ class IrRemoteCard extends HTMLElement {
 
   connectedCallback() {
     document.addEventListener('click', this._onDocClick);
+    if (!ART) loadArt().then(() => this._render()).catch(() => {});
     if (this._standalone && this._hass && !this._loadedOnce) {
       this._loadStandalone();
     }
@@ -704,16 +742,14 @@ class IrRemoteCard extends HTMLElement {
       return;
     }
     if (this._mode === 'preview') {
-      if (btn.signal) {
-        await this._transmit(btn);
-      }
+      if (btn.signal) await this._transmit(btn);
       return;
     }
     if (!btn.signal) {
       if (this._callbacks?.onTeachButton) {
         this._callbacks.onTeachButton(this._remote, btn);
       } else {
-        this._statusText = `${btn.label} is not learned yet — teach it from the IR tab`;
+        this._statusText = `${btn.label} is not learned yet — teach it in the IR tab`;
         this._statusTone = '';
         this._render();
       }
@@ -748,7 +784,7 @@ class IrRemoteCard extends HTMLElement {
       await this._hass.callWS(payload);
       this._sendingButtonId = null;
       this._sentButtonId = btn.id;
-      this._statusText = `Sent ${btn.label} · just now`;
+      this._statusText = `Sent ${btn.label}, just now`;
       this._statusTone = 'ok';
       this._render();
       setTimeout(() => {
@@ -774,7 +810,9 @@ class IrRemoteCard extends HTMLElement {
     if (this._remote?.show_bridge_sensors !== false && tel) {
       if (tel.temperature !== undefined) {
         const num = Number(tel.temperature);
-        const formatted = Number.isFinite(num) ? `${Math.round(num * 10) / 10}${tel.temperature_unit || ''}` : `${tel.temperature}${tel.temperature_unit || ''}`;
+        const formatted = Number.isFinite(num)
+          ? `${Math.round(num * 10) / 10}${tel.temperature_unit || ''}`
+          : `${tel.temperature}${tel.temperature_unit || ''}`;
         parts.push(formatted);
       }
       if (tel.humidity !== undefined) {
@@ -788,7 +826,6 @@ class IrRemoteCard extends HTMLElement {
   _render() {
     const root = this.shadowRoot;
     if (!root) return;
-
     while (root.firstChild) root.removeChild(root.firstChild);
 
     const style = document.createElement('style');
@@ -810,12 +847,14 @@ class IrRemoteCard extends HTMLElement {
     }
 
     this.style.setProperty('--ir-accent', remote.accent || '#E87B35');
+    const isPlain = this.getAttribute('embedded') === 'plain';
 
     const outer = document.createElement(this._standalone ? 'ha-card' : 'div');
     outer.className = 'ir-card-wrap';
+    outer.dataset.firing = String(Boolean(this._firing));
 
-    // Header (omitted in plain/wizard preview if requested)
-    if (this.getAttribute('embedded') !== 'plain') {
+    // Header
+    if (!isPlain) {
       const head = document.createElement('div');
       head.className = 'ir-head';
 
@@ -833,7 +872,7 @@ class IrRemoteCard extends HTMLElement {
 
       const title = document.createElement('h3');
       title.className = 'ir-title';
-      title.textContent = escapeText(remote.name);
+      title.textContent = escapeText(remote.name || 'Untitled remote');
 
       const sub = document.createElement('p');
       sub.className = 'ir-sub';
@@ -928,16 +967,43 @@ class IrRemoteCard extends HTMLElement {
           }
           actions.appendChild(menu);
         }
-
         head.appendChild(actions);
       }
       outer.appendChild(head);
     }
 
-    // Handset Stage
+    // Body: optional architectural device stage + tactile handset
+    const visualMode = remote.visual_mode || 'svg';
+    const hasCustomImg = visualMode === 'image' && Boolean(remote.custom_image);
+    const showVisual = !isPlain && visualMode !== 'none';
+
+    const body = document.createElement('div');
+    body.className = 'ir-body';
+    body.dataset.hasVisual = String(showVisual);
+
+    if (showVisual) {
+      const vStage = document.createElement('div');
+      vStage.className = 'ir-visual-stage';
+      vStage.dataset.hasImage = String(hasCustomImg);
+      vStage.dataset.fit = remote.image_fit || 'contain';
+
+      if (hasCustomImg) {
+        const img = document.createElement('img');
+        img.className = 'ir-custom-img';
+        img.src = remote.custom_image;
+        img.alt = escapeText(remote.name || 'Device image');
+        vStage.appendChild(img);
+      } else if (ART?.renderDeviceSvgMarkup) {
+        vStage.innerHTML = ART.renderDeviceSvgMarkup(
+          remote.device_type || 'custom',
+          remote.name || 'Device illustration',
+        );
+      }
+      body.appendChild(vStage);
+    }
+
     const stage = document.createElement('div');
     stage.className = 'ir-stage';
-    stage.dataset.firing = String(Boolean(this._firing));
 
     const cols = remote.columns >= 3 ? 3 : 2;
     const chassis = remote.chassis || 'handset';
@@ -947,7 +1013,6 @@ class IrRemoteCard extends HTMLElement {
     handset.dataset.cols = String(cols);
     handset.dataset.chassis = chassis;
 
-    // Top IR emitter lens + SVG wave pulse
     const emitterBar = document.createElement('div');
     emitterBar.className = 'ir-emitter-bar';
     emitterBar.innerHTML = `
@@ -959,7 +1024,6 @@ class IrRemoteCard extends HTMLElement {
     `;
     handset.appendChild(emitterBar);
 
-    // Brushed bezel + buttons grid
     const bezel = document.createElement('div');
     bezel.className = 'ir-bezel';
 
@@ -989,12 +1053,8 @@ class IrRemoteCard extends HTMLElement {
       if (this._mode === 'wizard' && this._selectedButtonId === btn.id) {
         key.dataset.selected = 'true';
       }
-      if (this._sendingButtonId === btn.id) {
-        key.dataset.sending = 'true';
-      }
-      if (this._sentButtonId === btn.id) {
-        key.dataset.sent = 'true';
-      }
+      if (this._sendingButtonId === btn.id) key.dataset.sending = 'true';
+      if (this._sentButtonId === btn.id) key.dataset.sent = 'true';
 
       const tipParts = [btn.label];
       if (btn.sublabel) tipParts.push(btn.sublabel);
@@ -1029,18 +1089,12 @@ class IrRemoteCard extends HTMLElement {
 
     bezel.appendChild(grid);
     handset.appendChild(bezel);
-
-    // Subtle embossed handset chin
-    const chin = document.createElement('div');
-    chin.className = 'ir-chin';
-    chin.textContent = escapeText(remote.category === 'heater' && /dreo/i.test(remote.name) ? 'DREO' : '');
-    handset.appendChild(chin);
-
     stage.appendChild(handset);
-    outer.appendChild(stage);
+    body.appendChild(stage);
+    outer.appendChild(body);
 
     // Footer status
-    if (this.getAttribute('embedded') !== 'plain') {
+    if (!isPlain) {
       const foot = document.createElement('div');
       foot.className = 'ir-foot';
 
@@ -1052,7 +1106,7 @@ class IrRemoteCard extends HTMLElement {
       } else {
         const { learned, total } = countLearned(remote);
         if (remote.last_sent?.label && remote.last_sent?.at) {
-          status.textContent = `Last sent ${remote.last_sent.label} · ${formatRelative(remote.last_sent.at)}`;
+          status.textContent = `Last sent ${remote.last_sent.label}, ${formatRelative(remote.last_sent.at)}`;
         } else if (total === 0) {
           status.textContent = 'No buttons added yet';
         } else if (learned === total) {
@@ -1089,5 +1143,4 @@ if (!window.customCards.some((c) => c.type === CARD_TAG)) {
   });
 }
 
-// Keep UI module warm in background if used standalone.
-loadUi().catch(() => {});
+loadArt().catch(() => {});
