@@ -41,6 +41,82 @@ function countLearned(remote) {
   return { total: buttons.length, learned };
 }
 
+// Fixed heat levels of an oil radiator (Dreo OH521: H1 600 W, H2 900 W, H3 1500 W).
+const HEAT_LEVELS = [
+  { code: 'H1', label: 'Low', watts: 600 },
+  { code: 'H2', label: 'Medium', watts: 900 },
+  { code: 'H3', label: 'High', watts: 1500 },
+];
+
+function isPowerButton(btn) {
+  const hay = `${btn?.id || ''} ${btn?.label || ''}`.toLowerCase();
+  return hay.includes('power') || /\bpwr\b/.test(hay);
+}
+
+function formatWatts(value) {
+  if (value === null || !Number.isFinite(value)) return '—';
+  if (value < 10) return (Math.round(value * 10) / 10).toFixed(1);
+  return Math.round(value).toLocaleString();
+}
+
+function formatClock(iso) {
+  const ts = Date.parse(iso || '');
+  if (Number.isNaN(ts)) return '';
+  return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+// Plain-language status for a smart-plug-linked remote (see power_link.py for states).
+function describePlug(link) {
+  const heater = link.profile === 'heater';
+  const since = link.since ? `since ${formatClock(link.since)}` : '';
+  const startedAgo = link.since ? (Date.now() - Date.parse(link.since)) / 1000 : Infinity;
+  let title = 'Checking…';
+  let sub = '';
+  let tone = '';
+  let heat = 'off';
+  switch (link.state) {
+    case 'heating':
+      title = `Heating · ${link.level_label || 'On'}`;
+      sub = [link.mode, since].filter(Boolean).join(' · ');
+      heat = String(HEAT_LEVELS.findIndex((l) => l.code === link.level) + 1 || 3);
+      break;
+    case 'idle':
+      heat = 'idle';
+      if (!link.confirmed && startedAgo < 120) {
+        title = 'Starting…';
+        sub = 'Waiting for the heater';
+      } else {
+        title = heater ? 'Holding temperature' : 'On';
+        sub = [link.mode || 'On', 'not heating', since].filter(Boolean).join(' · ');
+      }
+      break;
+    case 'running':
+      title = 'On';
+      sub = since;
+      heat = 'idle';
+      break;
+    case 'standby':
+      title = 'Off';
+      sub = 'Standby, plug on';
+      break;
+    case 'cut':
+      title = 'Off';
+      sub = 'Power cut at the plug';
+      break;
+    default:
+      break;
+  }
+  if (link.ir_missed) {
+    sub = 'The remote signal did not reach it';
+    tone = 'warn';
+  }
+  if (link.plug === 'offline') {
+    sub = 'Smart plug offline';
+    tone = 'warn';
+  }
+  return { title, sub, tone, heat };
+}
+
 const REMOTE_CSS = `
 :host {
   display: block;
@@ -325,6 +401,182 @@ ha-icon { display: inline-flex; flex: none; }
 @keyframes ir-float-drift {
   0%, 100% { opacity: 0.25; transform: translate(0, 1.5px); }
   50% { opacity: 0.78; transform: translate(0, -2.5px); }
+}
+
+/* Live heater art driven by a linked smart plug (.ir-visual-stage[data-heat]) */
+.ir-heat-seg, .ir-heat-readout, .ir-heat-ambient, .ir-heat-waves, .ir-heat-aura {
+  transition: opacity 420ms ease;
+}
+.ir-visual-stage[data-heat] .ir-heat-waves {
+  animation: ir-heat-rise var(--ir-rise, 3.2s) ease-in-out infinite;
+  transform-box: fill-box;
+}
+.ir-visual-stage[data-heat="off"] { --ir-glow: 0%; }
+.ir-visual-stage[data-heat="off"] .ir-heat-readout,
+.ir-visual-stage[data-heat="off"] .ir-heat-seg { opacity: 0.08; }
+.ir-visual-stage[data-heat="off"] .ir-heat-ambient { opacity: 0.14; }
+.ir-visual-stage[data-heat="off"] .ir-heat-waves,
+.ir-visual-stage[data-heat="off"] .ir-heat-aura,
+.ir-visual-stage[data-heat="idle"] .ir-heat-waves { opacity: 0; animation: none; }
+.ir-visual-stage[data-heat="idle"] { --ir-glow: 5%; }
+.ir-visual-stage[data-heat="idle"] .ir-heat-seg { opacity: 0.14; }
+.ir-visual-stage[data-heat="idle"] .ir-heat-aura { opacity: 0.1; }
+.ir-visual-stage[data-heat="1"] { --ir-glow: 12%; --ir-wave: 0.42; --ir-rise: 4.2s; }
+.ir-visual-stage[data-heat="2"] { --ir-glow: 17%; --ir-wave: 0.62; --ir-rise: 3.4s; }
+.ir-visual-stage[data-heat="3"] { --ir-glow: 24%; --ir-wave: 0.86; --ir-rise: 2.6s; }
+.ir-visual-stage[data-heat="1"] .ir-heat-seg-2,
+.ir-visual-stage[data-heat="1"] .ir-heat-seg-3,
+.ir-visual-stage[data-heat="2"] .ir-heat-seg-3 { opacity: 0.14; }
+.ir-visual-stage[data-heat="1"] .ir-heat-aura { opacity: 0.4; }
+.ir-visual-stage[data-heat="2"] .ir-heat-aura { opacity: 0.58; }
+.ir-visual-stage[data-heat="3"] .ir-heat-aura { opacity: 0.8; }
+@keyframes ir-heat-rise {
+  0% { opacity: 0; transform: translateY(3px); }
+  40% { opacity: var(--ir-wave, 0.6); }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
+
+/* Smart-plug status panel */
+.ir-plug {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: var(--soft-recess, color-mix(in srgb, var(--ir-ink) 4%, var(--ir-surface)));
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 8%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.ir-plug-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.ir-plug-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ir-plug-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  background: color-mix(in srgb, var(--ir-ink) 26%, transparent);
+  transition: background 300ms ease, box-shadow 300ms ease;
+}
+.ir-plug[data-state="heating"] .ir-plug-dot {
+  background: var(--ir-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ir-accent) 22%, transparent);
+  animation: ir-plug-pulse 2.4s ease-in-out infinite;
+}
+.ir-plug[data-state="idle"] .ir-plug-dot,
+.ir-plug[data-state="running"] .ir-plug-dot { background: var(--ir-ok); }
+.ir-plug[data-state="cut"] .ir-plug-dot { background: var(--ir-err); }
+@keyframes ir-plug-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ir-accent) 16%, transparent); }
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--ir-accent) 28%, transparent); }
+}
+.ir-plug-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ir-plug-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 19px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ir-plug-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ir-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ir-plug-sub[data-tone="warn"] { color: var(--warning-color, #d97706); }
+.ir-plug-watts {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  flex: none;
+}
+.ir-plug-watts .num {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: -0.02em;
+}
+.ir-plug-watts .unit { font-size: 12.5px; color: var(--ir-muted); font-weight: 500; }
+.ir-plug-meter {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.ir-plug-seg { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.ir-plug-seg .bar {
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ir-ink) 10%, transparent);
+  transition: background 360ms ease;
+}
+.ir-plug-seg[data-lit="true"] .bar {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ir-accent) 70%, #F7C04A), var(--ir-accent));
+}
+.ir-plug-seg .lbl {
+  font-size: 11px;
+  line-height: 13px;
+  color: var(--ir-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ir-plug-seg[data-current="true"] .lbl { color: var(--ir-ink); font-weight: 600; }
+.ir-plug-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.ir-plug-meta {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ir-muted);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ir-plug-btn {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--ir-ink);
+  background: color-mix(in srgb, var(--ir-ink) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ir-ink) 13%, transparent);
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.ir-plug-btn ha-icon { --mdc-icon-size: 16px; color: var(--ir-muted); }
+.ir-plug-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ir-ink) 10%, transparent); }
+.ir-plug-btn:disabled { opacity: 0.55; cursor: default; }
+.ir-plug-btn[data-kind="cut"] ha-icon { color: var(--ir-err); }
+.ir-key[data-power-on="true"] {
+  background: color-mix(in srgb, var(--ir-accent) 30%, var(--ir-surface));
+  border-color: color-mix(in srgb, var(--ir-accent) 70%, transparent);
 }
 
 .ir-custom-img {
@@ -718,7 +970,9 @@ ha-icon { display: inline-flex; flex: none; }
   .ir-anim-flow-l,
   .ir-anim-flow-r,
   .ir-anim-float-1,
-  .ir-anim-float-2 {
+  .ir-anim-float-2,
+  .ir-visual-stage[data-heat] .ir-heat-waves,
+  .ir-plug[data-state="heating"] .ir-plug-dot {
     animation: none !important;
   }
   .ir-key, .ir-art-glow { transition: none !important; }
@@ -761,6 +1015,12 @@ class IrRemoteCard extends HTMLElement {
     this._suppressClickBtnId = null;
     this._suppressClickUntil = 0;
     this._onWindowBlur = () => this._cancelHold();
+    this._plugEls = null;
+    this._artStageEl = null;
+    this._artReadoutEl = null;
+    this._powerKeyEls = [];
+    this._powerBusy = false;
+    this._energy = { entityId: null, kwh: null, at: 0 };
     this._onDocClick = (ev) => {
       if (this._menuOpen && !ev.composedPath().includes(this.shadowRoot)) {
         this._menuOpen = false;
@@ -800,6 +1060,7 @@ class IrRemoteCard extends HTMLElement {
         this._subTextEl.textContent = nextSub;
       }
     }
+    this._patchPower();
   }
 
   set data(payload) {
@@ -839,6 +1100,9 @@ class IrRemoteCard extends HTMLElement {
       chassis: r.chassis || 'handset',
       deployed: r.deployed !== false,
       show_bridge_sensors: r.show_bridge_sensors !== false,
+      plug: r.power_link
+        ? [r.power_link.switch_entity_id, r.power_link.profile, Boolean(r.power_link.energy_entity_id)]
+        : null,
       bridge_name: this._bridge?.name || '',
       buttons: (r.buttons || []).map((b) => [
         b.id, b.kind || 'button', b.label || '', b.sublabel || '',
@@ -907,6 +1171,7 @@ class IrRemoteCard extends HTMLElement {
       if (this._sentButtonId === btnId) keyEl.dataset.sent = 'true';
       else delete keyEl.dataset.sent;
     }
+    this._patchPower();
   }
 
   static getConfigElement() {
@@ -990,7 +1255,208 @@ class IrRemoteCard extends HTMLElement {
       }
       return;
     }
+    const link = this._remote?.power_link;
+    if (link && this._mode === 'control') {
+      if (isPowerButton(btn)) {
+        await this._powerAction(link.on ? 'off' : 'on');
+        return;
+      }
+      if (link.state === 'cut') {
+        this._statusText = 'No power at the plug. Tap Power to switch it on first';
+        this._statusTone = 'error';
+        this._patchLiveState();
+        return;
+      }
+    }
     await this._transmit(btn);
+  }
+
+  // ---- Smart plug (power link) -------------------------------------------------
+
+  async _powerAction(action) {
+    if (!this._hass || !this._remote || this._powerBusy) return;
+    const labels = {
+      on: 'Switching on…',
+      off: this._remote.power_link?.cuts_power ? 'Switching off and cutting power…' : 'Switching off…',
+      plug_off: 'Cutting power at the plug…',
+      plug_on: 'Restoring power at the plug…',
+    };
+    this._powerBusy = true;
+    this._statusText = labels[action] || 'Working…';
+    this._statusTone = '';
+    this._patchLiveState();
+    try {
+      const res = await this._hass.callWS({
+        type: 'rf_dashboard/ir/power',
+        remote_id: this._remote.id,
+        action,
+      });
+      if (res && this._remote) this._remote = { ...this._remote, power_link: res };
+      const done = { on: 'Switched on', off: 'Switched off', plug_off: 'Power cut at the plug', plug_on: 'Plug power restored' };
+      this._statusText = `${done[action] || 'Done'}, just now`;
+      this._statusTone = 'ok';
+    } catch (err) {
+      this._statusText = err?.message || 'Could not switch the heater';
+      this._statusTone = 'error';
+    } finally {
+      this._powerBusy = false;
+      this._patchLiveState();
+    }
+  }
+
+  _plugWatts(link) {
+    const live = this._liveNumericState(link?.power_entity_id);
+    return live ? live.value : null;
+  }
+
+  async _refreshEnergy(link) {
+    const eid = link?.energy_entity_id;
+    if (!eid || !this._hass?.callWS) return;
+    const now = Date.now();
+    if (this._energy.entityId === eid && now - this._energy.at < 600_000) return;
+    this._energy = { entityId: eid, kwh: this._energy.entityId === eid ? this._energy.kwh : null, at: now };
+    try {
+      const res = await this._hass.callWS({
+        type: 'recorder/statistic_during_period',
+        statistic_id: eid,
+        calendar: { period: 'day' },
+        types: ['change'],
+      });
+      const kwh = Number(res?.change);
+      this._energy.kwh = Number.isFinite(kwh) ? kwh : null;
+      this._patchPower();
+    } catch {
+      this._energy.kwh = null;
+    }
+  }
+
+  _buildPlugPanel(link) {
+    const heater = link.profile === 'heater';
+    const panel = document.createElement('div');
+    panel.className = 'ir-plug';
+
+    const main = document.createElement('div');
+    main.className = 'ir-plug-main';
+    const stateBox = document.createElement('div');
+    stateBox.className = 'ir-plug-state';
+    const dot = document.createElement('span');
+    dot.className = 'ir-plug-dot';
+    const text = document.createElement('div');
+    text.className = 'ir-plug-text';
+    const title = document.createElement('div');
+    title.className = 'ir-plug-title';
+    const sub = document.createElement('div');
+    sub.className = 'ir-plug-sub';
+    text.append(title, sub);
+    stateBox.append(dot, text);
+
+    const watts = document.createElement('div');
+    watts.className = 'ir-plug-watts';
+    const num = document.createElement('span');
+    num.className = 'num';
+    const unit = document.createElement('span');
+    unit.className = 'unit';
+    unit.textContent = 'W';
+    watts.append(num, unit);
+    main.append(stateBox, watts);
+    panel.appendChild(main);
+
+    const segs = [];
+    if (heater) {
+      const meter = document.createElement('div');
+      meter.className = 'ir-plug-meter';
+      meter.setAttribute('aria-hidden', 'true');
+      for (const lvl of HEAT_LEVELS) {
+        const seg = document.createElement('div');
+        seg.className = 'ir-plug-seg';
+        const bar = document.createElement('span');
+        bar.className = 'bar';
+        const lbl = document.createElement('span');
+        lbl.className = 'lbl';
+        lbl.textContent = `${lvl.label} · ${lvl.watts} W`;
+        seg.append(bar, lbl);
+        meter.appendChild(seg);
+        segs.push(seg);
+      }
+      panel.appendChild(meter);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'ir-plug-foot';
+    const meta = document.createElement('span');
+    meta.className = 'ir-plug-meta';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ir-plug-btn';
+    const btnIcon = document.createElement('ha-icon');
+    const btnLabel = document.createElement('span');
+    btn.append(btnIcon, btnLabel);
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const current = this._remote?.power_link;
+      this._powerAction(current?.plug === 'off' ? 'plug_on' : 'plug_off');
+    });
+    foot.append(meta, btn);
+    panel.appendChild(foot);
+
+    this._plugEls = { panel, title, sub, num, segs, meta, btn, btnIcon, btnLabel };
+    return panel;
+  }
+
+  _patchPower() {
+    const link = this._remote?.power_link;
+    if (!link) return;
+    const view = describePlug(link);
+    const watts = this._plugWatts(link);
+
+    if (this._artStageEl) {
+      this._artStageEl.dataset.heat = view.heat;
+      if (this._artReadoutEl) {
+        let readout = '';
+        if (link.state === 'heating') readout = link.level || '';
+        else if (view.heat === 'idle' && link.mode === 'ECO') readout = 'ECO';
+        if (this._artReadoutEl.textContent !== readout) this._artReadoutEl.textContent = readout;
+      }
+    }
+    for (const key of this._powerKeyEls) {
+      key.dataset.powerOn = String(Boolean(link.on));
+    }
+
+    const els = this._plugEls;
+    if (!els) return;
+    els.panel.dataset.state = link.state || 'unknown';
+    if (els.title.textContent !== view.title) els.title.textContent = view.title;
+    if (els.sub.textContent !== view.sub) els.sub.textContent = view.sub;
+    if (view.tone) els.sub.dataset.tone = view.tone;
+    else delete els.sub.dataset.tone;
+    const wattsText = formatWatts(watts);
+    if (els.num.textContent !== wattsText) els.num.textContent = wattsText;
+
+    const level = link.state === 'heating' ? HEAT_LEVELS.findIndex((l) => l.code === link.level) + 1 : 0;
+    els.segs.forEach((seg, idx) => {
+      seg.dataset.lit = String(idx < level);
+      seg.dataset.current = String(idx + 1 === level);
+    });
+
+    const metaParts = [];
+    if (this._energy.entityId === link.energy_entity_id && this._energy.kwh !== null) {
+      const kwh = this._energy.kwh;
+      metaParts.push(`Today ${kwh < 10 ? kwh.toFixed(1) : Math.round(kwh)} kWh`);
+    }
+    if (link.plug_name) metaParts.push(link.plug_name);
+    const metaText = metaParts.join(' · ');
+    if (els.meta.textContent !== metaText) els.meta.textContent = metaText;
+
+    const cut = link.plug === 'off';
+    els.btn.dataset.kind = cut ? 'restore' : 'cut';
+    els.btn.disabled = this._powerBusy || link.plug === 'offline';
+    els.btnIcon.setAttribute('icon', cut ? 'mdi:power-plug-outline' : 'mdi:power-plug-off-outline');
+    els.btnLabel.textContent = cut ? 'Restore power' : 'Cut power';
+    els.btn.title = cut
+      ? 'Switch the plug back on (the heater stays off until you press Power)'
+      : 'Switch the plug off: the heater is off for sure';
+
+    this._refreshEnergy(link);
   }
 
   _isRepeatableButton(btn) {
@@ -1218,6 +1684,10 @@ class IrRemoteCard extends HTMLElement {
     this._suppressClickUntil = 0;
     this._onWindowBlur = () => this._cancelHold();
     this._keyEls = new Map();
+    this._plugEls = null;
+    this._artStageEl = null;
+    this._artReadoutEl = null;
+    this._powerKeyEls = [];
 
     const style = document.createElement('style');
     style.textContent = REMOTE_CSS;
@@ -1367,6 +1837,9 @@ class IrRemoteCard extends HTMLElement {
         head.appendChild(actions);
       }
       outer.appendChild(head);
+      if (remote.power_link && this._mode === 'control') {
+        outer.appendChild(this._buildPlugPanel(remote.power_link));
+      }
     }
 
     // Body: optional architectural device stage + tactile handset
@@ -1395,6 +1868,10 @@ class IrRemoteCard extends HTMLElement {
           remote.device_type || 'custom',
           remote.name || 'Device illustration',
         );
+      }
+      if (remote.power_link && this._mode === 'control') {
+        this._artStageEl = vStage;
+        this._artReadoutEl = vStage.querySelector('.ir-heat-readout');
       }
       body.appendChild(vStage);
     }
@@ -1444,6 +1921,10 @@ class IrRemoteCard extends HTMLElement {
       key.className = 'ir-key';
       key.dataset.learned = String(learned);
       key.dataset.tone = btn.tone || 'default';
+      if (remote.power_link && this._mode === 'control' && isPowerButton(btn)) {
+        key.dataset.powerOn = String(Boolean(remote.power_link.on));
+        this._powerKeyEls.push(key);
+      }
       if (isFull) key.dataset.span = 'full';
       else if (btn.span === 2) key.dataset.span = '2';
 
@@ -1558,6 +2039,7 @@ class IrRemoteCard extends HTMLElement {
     }
 
     root.replaceChildren(style, outer);
+    this._patchPower();
   }
 }
 

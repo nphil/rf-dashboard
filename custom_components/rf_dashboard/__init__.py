@@ -29,6 +29,7 @@ from .const import ASSET_BASE, CARD_RESOURCES, DEFAULT_LEARN_TIMEOUT, DOMAIN
 from .ir_bridges import IrBridgeManager
 from .ir_library import IrCodeLibrary
 from .ir_store import IrRemoteStore
+from .power_link import PowerLinkManager
 from .websocket_api import async_register_websocket_api
 
 _LOGGER = logging.getLogger(__name__)
@@ -65,12 +66,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     library = IrCodeLibrary(hass)
     await library.async_setup()
 
+    async def _send_button(remote: dict[str, Any], button: dict[str, Any]) -> None:
+        await bridges.async_send(
+            bridge_id=remote.get("bridge_id"),
+            signal=button["signal"],
+            repeats=int(button.get("repeats", 1) or 1),
+        )
+        await store.async_record_sent(
+            remote["id"], button["id"], button.get("label", button["id"])
+        )
+
+    links = PowerLinkManager(hass, store, _send_button)
+
     hass.data[DOMAIN] = {
         "entry_id": entry.entry_id,
         "store": store,
         "bridges": bridges,
         "library": library,
+        "links": links,
     }
+    await links.async_setup()
+    entry.async_on_unload(links.async_unload)
 
     async def _scheduled_library_check(_now: Any) -> None:
         schedule = library.auto_update

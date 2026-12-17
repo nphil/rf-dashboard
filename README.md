@@ -12,6 +12,12 @@ Bridge-agnostic infrared (IR) remote manager, guided learning wizard, manual rem
 - **3-step Guided Wizard**: pick your bridge and starter template (including a built-in 7-button **Dreo Oil Heater** preset plus Fan, Climate/AC, TV/Media, Soundbar, LED Strip, and Blank Custom), point your remote to teach and test each button live, and deploy straight to the IR tab.
 - **First-class Manual Builder**: direct split-pane workbench with live preview, icon picker, button width/order/accent controls, inline Learn/Test, raw code editor (Tuya/SmartIR base64, Pronto hex `0000 ...`, raw microsecond timings JSON), and JSON import/export.
 - **Tactile Virtual Remote cards** (`custom:ir-remote-card`): drop any virtual remote onto any other Home Assistant dashboard, or trigger buttons from automations via `rf_dashboard.send_ir` (or optional native `button.*` entities).
+- **Smart plug link** (optional, per remote): pick a smart plug that measures power in the remote's builder (**Smart plug**). The remote then:
+  - shows its **real on/off state** and live watts instead of guessing (the native `remote.*` entity stops being "assumed state");
+  - for an **oil heater**, shows the **heat level** it runs at (H1 600 W / H2 900 W / H3 1500 W, voltage-corrected) and recognises **ECO** mode, which steps its own power down and pauses at the set temperature; today's energy use comes from the plug's energy sensor;
+  - makes **Off certain**: Power (and `remote.turn_off`) presses the IR Power button, then switches the plug off, so the heater is off even if the IR signal never reached it. Power on restores the plug, waits for the heater to boot into standby, then presses Power. **Cut power / Restore power** on the card switches only the plug. Turn off "Turning off also cuts power at the plug" to use IR only.
+  - How the state is worked out: `custom_components/rf_dashboard/power_link.py` (readings must hold 10 s to count, so ramp samples are ignored; under 1 W a heater is either off or ECO holding temperature with its display dimmed, which is decided from the last Power press and the detected mode).
+  - The remote entity gains `plug_entity_id`, `plug`, `power_state` (`heating`, `idle`, `standby`, `cut`, `running`), `heat_level`, `heat_mode` and `state_confirmed` attributes for automations.
 
 ## Installation (Home Assistant Marketplace / HACS)
 
