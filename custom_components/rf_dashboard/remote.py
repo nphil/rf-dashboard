@@ -29,6 +29,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import DEVICE_TYPES, DOMAIN
 from .ir_bridges import IrBridgeManager
 from .ir_store import IrRemoteStore
+from .power_link import PowerLink, PowerLinkManager, find_power_button
 
 _LOGGER = logging.getLogger(__name__)
 _DEVICE_TYPE_NAMES = {d["id"]: d["name"] for d in DEVICE_TYPES}
@@ -67,6 +68,7 @@ async def async_setup_entry(
     runtime = hass.data[DOMAIN]
     store: IrRemoteStore = runtime["store"]
     bridges: IrBridgeManager = runtime["bridges"]
+    links: PowerLinkManager | None = runtime.get("links")
 
     active_entities: dict[str, VirtualIrRemote] = {}
 
@@ -96,7 +98,7 @@ async def async_setup_entry(
                     if updates:
                         dev_reg.async_update_device(dev.id, **updates)
             else:
-                ent = VirtualIrRemote(entry.entry_id, store, bridges, remote)
+                ent = VirtualIrRemote(entry.entry_id, store, bridges, remote, links)
                 active_entities[remote_id] = ent
                 to_add.append(ent)
 
@@ -124,11 +126,14 @@ async def async_setup_entry(
 
 
 class VirtualIrRemote(RemoteEntity):
-    """Native Home Assistant remote.* entity backed by an RF Dashboard virtual IR remote."""
+    """Native Home Assistant remote.* entity backed by an RF Dashboard virtual IR remote.
+
+    With a smart plug linked, on/off comes from the plug's power reading (not assumed),
+    turning off can cut the plug, and the heat level and mode are exposed as attributes.
+    """
 
     _attr_has_entity_name = True
     _attr_name = None
-    _attr_assumed_state = True
 
     def __init__(
         self,
@@ -136,14 +141,32 @@ class VirtualIrRemote(RemoteEntity):
         store: IrRemoteStore,
         bridges: IrBridgeManager,
         remote: dict[str, Any],
+        links: PowerLinkManager | None = None,
     ) -> None:
         self._entry_id = entry_id
         self._store = store
         self._bridges = bridges
+        self._links = links
         self._remote_id = remote["id"]
         self._attr_unique_id = f"{DOMAIN}_remote_{self._remote_id}"
         self._attr_is_on = False
         self._apply(remote)
+
+    @property
+    def _link(self) -> PowerLink | None:
+        return self._links.get(self._remote_id) if self._links else None
+
+    @property
+    def assumed_state(self) -> bool:
+        """Only a remote without a measuring plug has to guess its state."""
+        return self._link is None
+
+    @property
+    def is_on(self) -> bool | None:
+        link = self._link
+        if link is not None and link.model.on is not None:
+            return link.model.on
+        return self._attr_is_on
 
     def _apply(self, remote: dict[str, Any]) -> None:
         self._remote = remote
@@ -163,6 +186,10 @@ class VirtualIrRemote(RemoteEntity):
     async def async_added_to_hass(self) -> None:
         """Ensure device area matches any existing HA area on first registration."""
         await super().async_added_to_hass()
+        if self._links is not None:
+            self.async_on_remove(
+                self._links.add_listener(self._remote_id, self.async_write_ha_state)
+            )
         matched_area = _find_area_id(self.hass, self._remote.get("area"))
         if matched_area:
             dev_reg = dr.async_get(self.hass)
@@ -187,7 +214,7 @@ class VirtualIrRemote(RemoteEntity):
             if b.get("kind") != "divider" and b.get("signal")
         ]
         last = remote.get("last_sent") or {}
-        return {
+        attrs: dict[str, Any] = {
             "remote_id": self._remote_id,
             "bridge_id": remote.get("bridge_id") or None,
             "device_type": remote.get("device_type") or "custom",
@@ -195,6 +222,19 @@ class VirtualIrRemote(RemoteEntity):
             "last_command": last.get("label"),
             "last_sent_at": last.get("at"),
         }
+        if (link := self._link) is not None:
+            snap = link.model.snapshot()
+            attrs.update(
+                {
+                    "plug_entity_id": link.switch_entity_id,
+                    "plug": snap["plug"],
+                    "power_state": snap["state"],
+                    "heat_level": snap["level_label"],
+                    "heat_mode": snap["mode"],
+                    "state_confirmed": snap["confirmed"],
+                }
+            )
+        return attrs
 
     def _resolve_button(
         self, remote: dict[str, Any], command_name: str
@@ -211,34 +251,6 @@ class VirtualIrRemote(RemoteEntity):
         # Slug match fallback (e.g. "heat_up" matches "Heat up")
         for b in buttons:
             if _slug(b.get("id") or "") == slug or _slug(b.get("label") or "") == slug:
-                return b
-        return None
-
-    def _find_power_button(
-        self, remote: dict[str, Any], prefer: str
-    ) -> dict[str, Any] | None:
-        """Locate On, Off, or Power toggle button."""
-        buttons = [
-            b
-            for b in remote.get("buttons", [])
-            if b.get("kind") != "divider" and b.get("signal")
-        ]
-        exact_names = (
-            ("power_on", "turn_on", "on")
-            if prefer == "on"
-            else ("power_off", "turn_off", "off")
-            if prefer == "off"
-            else ("power", "pwr", "standby")
-        )
-        for target in exact_names:
-            for b in buttons:
-                if _slug(b.get("id") or "") == target or _slug(b.get("label") or "") == target:
-                    return b
-        # Fall back to Power toggle button
-        for b in buttons:
-            lbl = _slug(b.get("label") or "")
-            bid = _slug(b.get("id") or "")
-            if "power" in lbl or "power" in bid or bid == "pwr":
                 return b
         return None
 
@@ -265,9 +277,13 @@ class VirtualIrRemote(RemoteEntity):
         )
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Send the Power / On IR command."""
+        """Switch on: restore plug power if needed, then send Power / On."""
+        if (link := self._link) is not None:
+            await link.async_turn_on()
+            self.async_write_ha_state()
+            return
         remote = self._store.get_remote(self._remote_id) or self._remote
-        btn = self._find_power_button(remote, "on")
+        btn = find_power_button(remote, "on")
         if btn is None:
             raise HomeAssistantError(
                 f"{remote['name']} does not have a learned Power or On button."
@@ -277,9 +293,13 @@ class VirtualIrRemote(RemoteEntity):
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Send the Power / Off IR command."""
+        """Switch off: send Power / Off, and cut the plug when one is linked."""
+        if (link := self._link) is not None:
+            await link.async_turn_off()
+            self.async_write_ha_state()
+            return
         remote = self._store.get_remote(self._remote_id) or self._remote
-        btn = self._find_power_button(remote, "off")
+        btn = find_power_button(remote, "off")
         if btn is None:
             raise HomeAssistantError(
                 f"{remote['name']} does not have a learned Power or Off button."
@@ -289,8 +309,8 @@ class VirtualIrRemote(RemoteEntity):
         self.async_write_ha_state()
 
     async def async_toggle(self, **kwargs: Any) -> None:
-        """Toggle power via the Power button."""
-        if self._attr_is_on:
+        """Toggle power."""
+        if self.is_on:
             await self.async_turn_off(**kwargs)
         else:
             await self.async_turn_on(**kwargs)

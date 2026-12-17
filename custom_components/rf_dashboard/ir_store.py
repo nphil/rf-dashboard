@@ -274,6 +274,11 @@ def normalize_remote(
     if visual_mode == "image" and not custom_image:
         visual_mode = "svg"
 
+    plug_raw = raw.get("plug_entity_id", (existing or {}).get("plug_entity_id", ""))
+    plug_entity_id = _clean_str(plug_raw, max_len=255)
+    if not plug_entity_id.startswith("switch."):
+        plug_entity_id = ""
+
     return {
         "id": remote_id,
         "name": name,
@@ -298,6 +303,10 @@ def normalize_remote(
                 (existing or {}).get("show_bridge_sensors", True),
             )
         ),
+        "plug_entity_id": plug_entity_id,
+        "plug_cuts_power": bool(
+            raw.get("plug_cuts_power", (existing or {}).get("plug_cuts_power", True))
+        ),
         "order": order,
         "created_at": (existing or {}).get("created_at", now),
         "updated_at": now,
@@ -316,6 +325,7 @@ class IrRemoteStore:
         )
         self._remotes: dict[str, dict[str, Any]] = {}
         self._listeners: list[Callable[[], None]] = []
+        self._sent_listeners: list[Callable[[str, str, str], None]] = []
 
     async def async_load(self) -> None:
         """Load remotes from HA storage."""
@@ -347,6 +357,18 @@ class IrRemoteStore:
         def _remove() -> None:
             if callback in self._listeners:
                 self._listeners.remove(callback)
+
+        return _remove
+
+    def add_sent_listener(
+        self, callback: Callable[[str, str, str], None]
+    ) -> Callable[[], None]:
+        """Register a listener called with (remote_id, button_id, label) after each send."""
+        self._sent_listeners.append(callback)
+
+        def _remove() -> None:
+            if callback in self._sent_listeners:
+                self._sent_listeners.remove(callback)
 
         return _remove
 
@@ -392,6 +414,7 @@ class IrRemoteStore:
         clone = deepcopy(source)
         clone.pop("id", None)
         clone.pop("last_sent", None)
+        clone.pop("plug_entity_id", None)  # one plug belongs to one device
         clone["name"] = _clean_str(new_name, max_len=64) or f"{source['name']} Copy"
         clone["order"] = len(self._remotes)
         return await self.async_save_remote(clone)
@@ -422,6 +445,8 @@ class IrRemoteStore:
             "label": label,
             "at": _utc_now(),
         }
+        for listener in list(self._sent_listeners):
+            listener(remote_id, button_id, label)
         if hasattr(self._store, "async_delay_save"):
             self._store.async_delay_save(self._serialize_store, 5.0)
         else:

@@ -1161,6 +1161,7 @@ class IrDashboardCard extends HTMLElement {
     this._deviceTypes = [];
     this._areas = [];
     this._accents = [];
+    this._plugs = [];
     this._libStatus = null;
     this._loading = true;
     this._loadError = '';
@@ -1270,6 +1271,7 @@ class IrDashboardCard extends HTMLElement {
       this._remotes = res?.remotes || [];
       this._presets = res?.presets || [];
       this._areas = Array.isArray(res?.areas) ? res.areas : [];
+      this._plugs = Array.isArray(res?.plugs) ? res.plugs : [];
       this._libStatus = libStatus;
       this._deviceTypes = (res?.device_types && res.device_types.length)
         ? res.device_types
@@ -1670,6 +1672,60 @@ class IrDashboardCard extends HTMLElement {
     });
 
     return input;
+  }
+
+  // -------------------------------------------------------------------------
+  // Smart plug link: real on/off, power use, heat level, guaranteed off
+  // -------------------------------------------------------------------------
+
+  _buildPlugField(draft, onChange) {
+    const { h } = this._ui;
+    const liveWatts = (eid) => {
+      const st = eid ? this._hass?.states?.[eid] : null;
+      const num = st ? Number(st.state) : NaN;
+      return Number.isFinite(num) ? `${num < 10 ? num.toFixed(1) : Math.round(num)} W now` : '';
+    };
+    const sel = h('select', {
+      class: 'ir-select',
+      on: { change: (ev) => { draft.plug_entity_id = ev.target.value; onChange(); } },
+    });
+    const none = h('option', { value: '', text: 'None' });
+    if (!draft.plug_entity_id) none.selected = true;
+    sel.append(none);
+    const known = new Set();
+    for (const plug of this._plugs) {
+      known.add(plug.entity_id);
+      const usedBy = this._remotes.find((r) => r.id !== draft.id && r.plug_entity_id === plug.entity_id);
+      const extra = [liveWatts(plug.power_entity_id), usedBy ? `used by ${usedBy.name}` : ''].filter(Boolean).join(', ');
+      const o = h('option', { value: plug.entity_id, text: extra ? `${plug.name} (${extra})` : plug.name });
+      if (plug.entity_id === draft.plug_entity_id) o.selected = true;
+      sel.append(o);
+    }
+    if (draft.plug_entity_id && !known.has(draft.plug_entity_id)) {
+      const o = h('option', { value: draft.plug_entity_id, text: `${draft.plug_entity_id} (not found)` });
+      o.selected = true;
+      sel.append(o);
+    }
+    const hint = draft.device_type === 'oil_heater'
+      ? 'Shows real on/off, power use and the heat level (600 / 900 / 1500 W, ECO).'
+      : 'Shows real on/off and power use from the plug.';
+    return h('div', { class: 'ir-field' },
+      h('label', { class: 'ir-label', text: 'Smart plug' }),
+      sel,
+      h('div', { class: 'ui-meta', text: hint }),
+      draft.plug_entity_id
+        ? h('div', { class: 'ir-toggle-row' },
+          h('span', { class: 'ui-meta', text: 'Turning off also cuts power at the plug' }),
+          h('input', {
+            type: 'checkbox',
+            class: 'ui-switch',
+            checked: draft.plug_cuts_power !== false,
+            attrs: { role: 'switch' },
+            on: { change: (ev) => { draft.plug_cuts_power = ev.target.checked; } },
+          }),
+        )
+        : null,
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -3655,6 +3711,7 @@ class IrDashboardCard extends HTMLElement {
           ),
         ),
         h('div', { class: 'ir-field' }, h('label', { class: 'ir-label', text: 'Accent color' }), swatches),
+        this._buildPlugField(man.draft, () => this._renderManual()),
         h('div', { class: 'ir-toggle-row' },
           h('span', { class: 'ui-meta', text: 'Show room temp & humidity' }),
           h('input', { type: 'checkbox', class: 'ui-switch', checked: man.draft.show_bridge_sensors !== false, attrs: { role: 'switch' }, on: { change: (ev) => { man.draft.show_bridge_sensors = ev.target.checked; this._renderManual(); } } }),

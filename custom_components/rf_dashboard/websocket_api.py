@@ -27,6 +27,7 @@ from .const import (
 from .ir_bridges import IrBridgeManager, discover_bridges
 from .ir_library import IrCodeLibrary
 from .ir_store import IrRemoteStore
+from .power_link import PowerLinkManager, list_plug_candidates
 
 
 def _get_runtime(hass: HomeAssistant) -> tuple[IrRemoteStore, IrBridgeManager]:
@@ -61,6 +62,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_ir_library_device)
     websocket_api.async_register_command(hass, ws_ir_library_upload)
     websocket_api.async_register_command(hass, ws_ir_library_delete_custom)
+    websocket_api.async_register_command(hass, ws_ir_power)
 
 
 _CLIMATE_EXCLUDE_TOKENS = (
@@ -193,11 +195,12 @@ def _resolve_room_climate(
 
 
 def _enrich_remotes(hass: HomeAssistant, remotes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Attach native remote entity_id and room climate readings to each remote."""
+    """Attach native remote entity_id, room climate and smart-plug link to each remote."""
     area_reg = ar.async_get(hass)
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
     climate_cache: dict[str, dict[str, Any] | None] = {}
+    links: PowerLinkManager | None = (hass.data.get(DOMAIN) or {}).get("links")
 
     for rem in remotes:
         uid = f"{DOMAIN}_remote_{rem['id']}"
@@ -212,6 +215,8 @@ def _enrich_remotes(hass: HomeAssistant, remotes: list[dict[str, Any]]) -> list[
                 )
             if climate_cache[area_key]:
                 rem["room_climate"] = dict(climate_cache[area_key])
+        if links is not None and (link := links.get(rem["id"])) is not None:
+            rem["power_link"] = link.describe()
     return remotes
 
 
@@ -246,6 +251,7 @@ def ws_ir_list(
             "bridges": bridges,
             "remotes": remotes,
             "areas": areas,
+            "plugs": list_plug_candidates(hass),
             "presets": BUILT_IN_PRESETS,
             "device_types": DEVICE_TYPES,
             "accents": ACCENT_SWATCHES,
@@ -284,8 +290,18 @@ def ws_ir_subscribe(
             )
         )
 
-    unsub = store.add_listener(_on_update)
-    connection.subscriptions[msg["id"]] = unsub
+    unsubs = [store.add_listener(_on_update)]
+    links: PowerLinkManager | None = hass.data[DOMAIN].get("links")
+    if links is not None:
+        # Smart-plug state changes (heating, heat level, plug cut) reach every card too.
+        unsubs.append(links.add_listener("*", _on_update))
+
+    @callback
+    def _unsub_all() -> None:
+        for unsub in unsubs:
+            unsub()
+
+    connection.subscriptions[msg["id"]] = _unsub_all
     connection.send_result(msg["id"])
 
 
@@ -680,3 +696,37 @@ async def ws_ir_library_delete_custom(
         connection.send_error(msg["id"], "delete_failed", str(err))
         return
     connection.send_result(msg["id"], {"deleted": deleted})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "rf_dashboard/ir/power",
+        vol.Required("remote_id"): str,
+        vol.Required("action"): vol.In(["on", "off", "toggle", "plug_on", "plug_off"]),
+    }
+)
+@websocket_api.async_response
+async def ws_ir_power(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Power a plug-linked remote: smart on/off, or switch only the plug."""
+    try:
+        links: PowerLinkManager | None = (hass.data.get(DOMAIN) or {}).get("links")
+        if links is None:
+            raise HomeAssistantError("RF Dashboard integration is not loaded.")
+        link = links.require(msg["remote_id"])
+        action = msg["action"]
+        if action == "toggle":
+            action = "off" if link.model.on else "on"
+        if action == "on":
+            await link.async_turn_on()
+        elif action == "off":
+            await link.async_turn_off()
+        else:
+            await link.async_set_plug(action == "plug_on")
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "power_failed", str(err))
+        return
+    connection.send_result(msg["id"], link.describe())

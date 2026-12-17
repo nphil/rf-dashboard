@@ -177,31 +177,83 @@ export const SUGGESTED_BUTTONS = {
 // All shapes are deterministic vector geometry on a 240x132 stage with reactive `.ir-art-glow`
 // elements that softly illuminate in `--ir-accent` when transmitting.
 const SVG_SHAPES = {
-  oil_heater: () => `
-    <ellipse cx="120" cy="121" rx="68" ry="5" fill="currentColor" opacity="0.14"/>
-    <ellipse class="ir-art-glow" cx="120" cy="68" rx="76" ry="42" fill="var(--ir-accent)" opacity="0.11"/>
-    <!-- Caster feet -->
-    <rect x="66" y="114" width="22" height="5" rx="2.5" fill="currentColor" opacity="0.34"/>
-    <rect x="152" y="114" width="22" height="5" rx="2.5" fill="currentColor" opacity="0.34"/>
-    <circle cx="71" cy="120" r="3" fill="currentColor" opacity="0.45"/>
-    <circle cx="169" cy="120" r="3" fill="currentColor" opacity="0.45"/>
-    <!-- Sculpted radiator fins -->
-    <g stroke="currentColor" stroke-opacity="0.22" stroke-width="1">
-      <rect x="66" y="24" width="14" height="88" rx="6" fill="currentColor" fill-opacity="0.16"/>
-      <rect x="83" y="24" width="14" height="88" rx="6" fill="currentColor" fill-opacity="0.19"/>
-      <rect x="100" y="24" width="14" height="88" rx="6" fill="currentColor" fill-opacity="0.22"/>
-      <rect x="117" y="24" width="14" height="88" rx="6" fill="currentColor" fill-opacity="0.22"/>
-      <rect x="134" y="24" width="14" height="88" rx="6" fill="currentColor" fill-opacity="0.19"/>
+  // Dreo OH521 oil-filled radiator in three-quarter view: black glass control panel with
+  // LED readout, heat-level dashes and the vertical ambient bar; perforated side rail;
+  // eight M-fins receding to the rear handle; two caster crossbars. Live-state hooks for
+  // a linked smart plug: `.ir-heat-readout` (text), `.ir-heat-seg-1..3` (level dashes),
+  // `.ir-heat-ambient`, `.ir-heat-waves`, `.ir-heat-aura` (styled by the card's
+  // `.ir-visual-stage[data-heat]`).
+  oil_heater: () => {
+    const fins = Array.from({ length: 8 }, (_, i) => {
+      const x = (99 + i * 9.5).toFixed(1);
+      const top = (13 + i * 0.85).toFixed(2);
+      const h = (95 - i * 1.5).toFixed(2);
+      const op = (0.27 - i * 0.014).toFixed(3);
+      return `<rect x="${x}" y="${top}" width="7.6" height="${h}" rx="3.8" fill="currentColor" fill-opacity="${op}" stroke="currentColor" stroke-opacity="0.2" stroke-width="0.8"/>`
+        + `<line x1="${(Number(x) + 1.7).toFixed(1)}" y1="${(Number(top) + 5).toFixed(1)}" x2="${(Number(x) + 1.7).toFixed(1)}" y2="${(Number(top) + Number(h) - 5).toFixed(1)}" stroke="currentColor" stroke-opacity="0.16" stroke-width="0.7" stroke-linecap="round"/>`;
+    }).join('');
+    const perf = Array.from({ length: 15 }, (_, r) => {
+      const y = 19 + r * 6;
+      return `<circle cx="91.6" cy="${y}" r="0.75"/><circle cx="95" cy="${y + 3}" r="0.75"/>`;
+    }).join('');
+    return `
+    <defs>
+      <linearGradient id="ir-oh-amb" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#F7C04A"/>
+        <stop offset="1" style="stop-color: var(--ir-accent)"/>
+      </linearGradient>
+      <radialGradient id="ir-oh-aura" cx="0.5" cy="0.5" r="0.5">
+        <stop offset="0" style="stop-color: var(--ir-accent); stop-opacity: 0.85"/>
+        <stop offset="0.6" style="stop-color: var(--ir-accent); stop-opacity: 0.28"/>
+        <stop offset="1" style="stop-color: var(--ir-accent); stop-opacity: 0"/>
+      </radialGradient>
+    </defs>
+    <ellipse cx="122" cy="124" rx="66" ry="4.6" fill="currentColor" opacity="0.14"/>
+    <ellipse class="ir-art-glow ir-heat-aura" cx="134" cy="60" rx="80" ry="58" fill="url(#ir-oh-aura)" opacity="0.32"/>
+    <!-- Rear crossbar and casters -->
+    <rect x="118" y="107.5" width="62" height="3.6" rx="1.8" fill="currentColor" opacity="0.26"/>
+    <circle cx="125" cy="114.5" r="3.6" fill="currentColor" opacity="0.32"/>
+    <circle cx="176" cy="113" r="3.3" fill="currentColor" opacity="0.28"/>
+    <!-- Rear carry handle -->
+    <rect x="176.5" y="18" width="6" height="15" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.38" stroke-width="1.6"/>
+    <!-- M-fins -->
+    ${fins}
+    <!-- Perforated side rail -->
+    <rect x="88" y="10" width="11" height="101" rx="4" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-opacity="0.26" stroke-width="0.9"/>
+    <g fill="currentColor" opacity="0.42">${perf}</g>
+    <!-- Front crossbar and casters -->
+    <rect x="58" y="111" width="56" height="4" rx="2" fill="currentColor" opacity="0.36"/>
+    <circle cx="63" cy="120" r="4.3" fill="currentColor" opacity="0.5"/>
+    <circle cx="109" cy="120.5" r="4.6" fill="currentColor" opacity="0.5"/>
+    <circle cx="63" cy="120" r="1.4" fill="#0d1117" opacity="0.6"/>
+    <circle cx="109" cy="120.5" r="1.5" fill="#0d1117" opacity="0.6"/>
+    <!-- Black glass control panel -->
+    <rect x="59" y="7" width="31" height="105" rx="6.5" fill="#0d1117" fill-opacity="0.92" stroke="currentColor" stroke-opacity="0.36" stroke-width="1.1"/>
+    <rect x="61.4" y="10" width="1.1" height="99" rx="0.55" fill="#ffffff" opacity="0.07"/>
+    <g class="ir-heat-display">
+      <g fill="#ffffff" opacity="0.4">
+        <circle cx="68" cy="17.5" r="0.7"/><circle cx="71.5" cy="17.5" r="0.7"/><circle cx="75" cy="17.5" r="0.7"/><circle cx="78.5" cy="17.5" r="0.7"/><circle cx="82" cy="17.5" r="0.7"/>
+      </g>
+      <text class="ir-heat-readout" x="74.5" y="31" text-anchor="middle" font-size="10.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, monospace" fill="#ffffff" opacity="0.94">72</text>
+      <rect class="ir-heat-seg ir-heat-seg-1" x="65.5" y="35.5" width="5.4" height="1.5" rx="0.75" fill="#ffffff"/>
+      <rect class="ir-heat-seg ir-heat-seg-2" x="72" y="35.5" width="5.4" height="1.5" rx="0.75" fill="#ffffff"/>
+      <rect class="ir-heat-seg ir-heat-seg-3" x="78.5" y="35.5" width="5.4" height="1.5" rx="0.75" fill="#ffffff"/>
     </g>
-    <!-- Front control column (mirrors Dreo radiator tower with LED & ambient bar) -->
-    <rect x="152" y="20" width="28" height="94" rx="8" fill="currentColor" fill-opacity="0.26" stroke="currentColor" stroke-opacity="0.32" stroke-width="1.2"/>
-    <rect x="158" y="30" width="16" height="14" rx="3" fill="#0d1117" opacity="0.72"/>
-    <text x="166" y="40.5" text-anchor="middle" font-size="8.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--ir-accent)" opacity="0.95">72</text>
-    <!-- Ambient temperature indicator strip -->
-    <rect class="ir-art-glow" x="164.5" y="54" width="3" height="44" rx="1.5" fill="var(--ir-accent)" opacity="0.88"/>
-    <!-- Subtle convection warmth lines above fins -->
-    <path class="ir-art-glow ir-anim-shimmer" d="M88 16 Q91 11 88 7 M110 15 Q113 10 110 6 M132 16 Q135 11 132 7" fill="none" stroke="var(--ir-accent)" stroke-width="1.6" stroke-linecap="round" opacity="0.58"/>
-  `,
+    <g fill="#ffffff" opacity="0.24">
+      <circle cx="66.5" cy="45" r="0.8"/><circle cx="71.5" cy="45" r="0.8"/><circle cx="76.5" cy="45" r="0.8"/><circle cx="81.5" cy="45" r="0.8"/>
+    </g>
+    <!-- Ambient temperature bar -->
+    <rect class="ir-art-glow ir-heat-ambient" x="73.4" y="58" width="2.4" height="38" rx="1.2" fill="url(#ir-oh-amb)" opacity="0.92"/>
+    <rect x="70.6" y="103.6" width="8" height="1.5" rx="0.75" fill="#ffffff" opacity="0.4"/>
+    <!-- Convection warmth rising from the fins -->
+    <g class="ir-art-glow ir-heat-waves ir-anim-shimmer" fill="none" stroke="var(--ir-accent)" stroke-width="1.5" stroke-linecap="round" opacity="0.58">
+      <path d="M112 9 Q115 5.5 112 2"/>
+      <path d="M131 10 Q134 6.5 131 3"/>
+      <path d="M150 11 Q153 7.5 150 4"/>
+      <path d="M168 12 Q171 8.5 168 5"/>
+    </g>
+  `;
+  },
 
   ac: () => `
     <ellipse class="ir-art-glow" cx="120" cy="84" rx="82" ry="28" fill="var(--ir-accent)" opacity="0.10"/>
