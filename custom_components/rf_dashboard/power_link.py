@@ -72,7 +72,7 @@ class PowerProfile:
 
 # Dreo OH521 and similar oil radiators: H1 600 W, H2 900 W, H3 1500 W, plus ECO, which
 # picks one of those levels itself and stops heating at the set temperature. Measured on
-# nphil's unit at ~119 V: 580 / 860 / 1420 W heating, 1.5-2 W on with the display lit,
+# Nphil's unit at ~119 V: 580 / 860 / 1420 W heating, 1.5-2 W on with the display lit,
 # 0.1-0.5 W in standby or on with the display auto-dimmed in a dark room.
 OIL_HEATER = PowerProfile(
     kind="heater",

@@ -1,6 +1,6 @@
 """Tests for the smart-plug power link: heater state, heat level, ECO detection, sequences.
 
-The readings mirror what nphil's Dreo OH521 on a Third Reality plug reported on
+The readings mirror what Nphil's Dreo OH521 on a Third Reality plug reported on
 2026-12-16 (about 119 V while heating): 1.7 W on with the display lit, 0.1-0.5 W in
 standby or with the display dimmed at night, ~1420 W at H3, ~875 W at H2, and short
 ramp samples such as 61 W or 592 W at the start of a heating run.
